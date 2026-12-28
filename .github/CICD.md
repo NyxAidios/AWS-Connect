@@ -590,6 +590,9 @@ below.
 
 ## Setting up GitHub for this repository
 
+Manage this repository as `NyxAidios`. Git's SSH connection and the GitHub CLI
+authenticate independently, so verify the account before using `gh`.
+
 1. Verify `git remote get-url origin` is the destination repository, then push
    only the three branches. No tags or release assets are needed to start.
 
@@ -623,29 +626,51 @@ below.
 
 ### Optional GitHub App for protected branch sync
 
-1. Under the owning account's **Settings > Developer settings > GitHub Apps**,
-   create a private GitHub App. Turn off its webhook and grant repository
-   **Contents: Read and write**. Install it on this repository only.
+1. Signed in as `NyxAidios`, open [Developer settings > GitHub Apps](https://github.com/settings/apps)
+   and create a private App. Turn off its webhook and grant repository
+   **Contents: Read and write**.
+1. Open the App's **Edit > Install App** page, click **Install** next to
+   `NyxAidios`, and choose **Only select repositories > AWS-Connect**. Creating
+   the App and setting Actions credentials do not install it. If it is already
+   installed, use [Installed GitHub Apps](https://github.com/settings/installations)
+   > **Configure** to confirm repository access and approve any pending
+   permission change.
 1. Under repository **Settings > Secrets and variables > Actions**, set
    `SYNC_APP_CLIENT_ID` as a repository **variable** using the App's Client ID,
    and `SYNC_APP_PRIVATE_KEY` as a repository **secret** using the complete
    newly generated PEM. If no App is needed, leave both unset.
 1. Give the App an **Always allow** bypass on the `test` branch ruleset. Use
    this bypass only where the sync needs to push directly; it does not push
-   to `main`.
+   to `main`. Select the installed App by name in GitHub rather than putting
+   its ID in the import file.
 
 ## Branch Protection Recommendations
 
-Configure branch protection rules in GitHub:
+To import [the `test` ruleset](rulesets/test.json) and
+[the `main` ruleset](rulesets/main.json), upload each file separately under
+**Settings > Rules > Rulesets > New ruleset > Import a ruleset**.
+
+- `test` imports as **Disabled** with no bypass actors. Before enabling it,
+  choose **Bypass list > Add bypass**, select the sync App by name, and leave
+  its mode on **Always allow**. Then set enforcement to **Active** and click
+  **Create**. If the App is not listed, confirm it is installed on
+  `NyxAidios/AWS-Connect` with **Contents: Read and write** before enabling
+  the ruleset.
+- `main` imports as **Active** with an empty bypass list. Leave the list empty.
+
+Tracking the files in Git does not enable either ruleset.
+
+Both rulesets require PRs and block deletion and force pushes for actors without
+bypass access. The files require zero approvals so one maintainer can merge;
+raise the requirement if another reviewer is available. Leave `dev` outside
+these rulesets so the version-bump job can push.
 
 ### For `test` branch:
-- Require pull requests, with reviews if another reviewer is available.
 - Require the `enforce` and `validate` checks from **Validate Pull Request**.
 - Allow back-merges, which can require merge commits. If blocking direct pushes,
   grant the repository sync App the bypass above.
 
 ### For `main` branch:
-- Require pull requests, with reviews if another reviewer is available.
 - Require the `enforce` check from **Validate Pull Request** and require branches
   to be up to date before merging.
 - Prevent direct pushes; the sync App does not need a bypass here.
