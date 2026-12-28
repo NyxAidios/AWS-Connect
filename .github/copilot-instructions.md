@@ -796,10 +796,15 @@ See [CICD.md](CICD.md). Key rules:
   `.gitignore`). Root-level `README.md`, `INSTALLATION.md`, `CONFIGURATION.md`,
   `AWS_PERMISSIONS.md`, and `LICENSE.md` are application
   resources and trigger normal builds,
-  versioning, validation, and stable promotion. Validation runs on PRs to `test` only.
+  versioning, validation, and stable promotion. The Python validation matrix
+  runs for relevant changes on PRs to `dev` and `test`.
 - Keep required check `validate` as a stable non-matrix gate over `enforce`,
   `filter`, and `validate-python`. Reject failed/cancelled/missing results; allow
   the skipped Python matrix only after a successful doc-only filter.
+- Dependency Review is advisory on PRs to `dev` and `test`; workflow changes
+  also run the separate, checksum-verified `actionlint` check. Keep both
+  read-only and do not make them or CodeQL required before verifying their
+  results on the release branches.
 - Keep the importable [test ruleset](rulesets/test.json) and
   [main ruleset](rulesets/main.json) aligned with the required workflow checks.
   Import `test` disabled and without bypass actors; select the sync App in

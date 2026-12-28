@@ -5,3 +5,10 @@ updates:
     target-branch: "dev"
     schedule:
       interval: "weekly"
+  - package-ecosystem: "pip"
+    directories:
+      - "/"
+      - "/aws_connect/project"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"

@@ -235,7 +235,7 @@ aws-connect-0.2.18-1-macos.app.zip
 
 ### Automated Test Gates
 
-- PRs to `test` run the complete headless pytest suite on Python 3.12 and 3.15
+- PRs to `dev` and `test` run the complete headless pytest suite on Python 3.12 and 3.15
   for source, test, packaging, bundled Help documentation, or test/build configuration changes. Both matrix
   jobs run independently (`fail-fast: false`) and upload version-specific reports.
   Branch-flow checks are unchanged; unbundled `.github` docs retain their skips.
@@ -288,8 +288,9 @@ aws-connect-0.2.18-1-macos.app.zip
   Windows explicitly propagates `$LASTEXITCODE`. Scheduled frozen builds inherit
   the same interpreter and test gates.
 - Each job uploads uniquely named JUnit artifacts with `if: always()`, retained
-  for 30 days. PR validation also uploads `coverage.xml`; coverage has no initial
-  percentage threshold. Failed assertions, collection errors, or Qt crashes
+  for 30 days. PR validation uploads `coverage.xml` and writes branch coverage
+  to each matrix job's run summary. There is no coverage threshold.
+  Failed assertions, collection errors, or Qt crashes
   fail the test/build step. Do not use `continue-on-error`, a unittest fallback,
   `--nocheck`, or shell pipelines that hide the failure.
 - Release creation retains its successful-build dependency checks. An upload or
@@ -432,12 +433,21 @@ workflow; it can use the built-in `GITHUB_TOKEN`.
 **Actions:**
 - Requires same-repository `dev` -> `test` and `test` -> `main` PRs. A branch
   with the same name in a fork does not qualify.
-- On source-affecting PRs to `test`, checks formatting with the configured Black major and
+- On source-affecting PRs to `dev` or `test`, checks formatting with the configured Black major and
   Python lint with pinned Ruff, then runs headless pytest on Python 3.12 and 3.15
+- On PRs to `dev` or `test`, Dependency Review reports newly introduced
+  vulnerable dependencies without blocking merges. It uses the dependency
+  graph and does not need AWS credentials or permission to comment on PRs.
 - Checks version consistency between `__version__.py` and spec file
 - Validates spec file syntax
 - Checks Python syntax
 - Tests package import
+
+[Lint Workflows](workflows/lint-workflows.yml) runs separately on PRs to `dev`
+or `test` that change workflow files, so it can diagnose errors even when
+another workflow fails to start. It checks a pinned `actionlint` release's
+SHA-256 digest before running it. The optional ShellCheck and Pyflakes
+integrations are off; the workflow is not a required merge check.
 
 ### 2. Build Packages (`.github/workflows/build-packages.yml`)
 
@@ -606,9 +616,11 @@ authenticate independently, so verify the account before using `gh`.
    does not delete `dev` or `test`. Enable Issues and create the
    `weekly-build-failure` label for build notifications.
 
-1. In **Settings > Actions > General**, enable Actions and allow the
-   `actions/*` and `dorny/paths-filter` actions used here. Make sure the account
-   has access and minutes for GitHub-hosted Linux, Windows, and macOS runners.
+1. In **Settings > Actions > General**, enable Actions. With a selected
+   allowlist, enable **Allow actions created by GitHub** and allow
+   `dorny/paths-filter@v4`. Update that entry when its version changes. Make sure
+   the account has access and minutes for GitHub-hosted Linux, Windows, and
+   macOS runners.
    Leave the default workflow token permissions read-only; individual jobs
    request the permissions they need. Do not grant write tokens or secrets to
    fork PRs.
@@ -623,6 +635,24 @@ authenticate independently, so verify the account before using `gh`.
    affects the source through `dev` -> `test`, verify the full test pre-release,
    then merge `test` -> `main`. Weekly dependency-only builds start once that
    version has a stable release. No AWS credentials are needed for CI.
+
+### Public repository security settings
+
+In **Settings > Advanced Security**, enable the dependency graph, Dependabot
+alerts and security updates, secret scanning with push protection, and private
+vulnerability reporting. The [security policy](SECURITY.md) directs reports to
+GitHub's private advisory form.
+
+Enable **CodeQL default setup** for **Python** and **GitHub Actions**. Triage
+the baseline and check that analyses complete on release PRs before requiring
+CodeQL results in a ruleset. Default setup does not scan fork PRs.
+
+[Dependabot](dependabot.yml) checks Actions and Python manifests weekly on
+`dev`. Verify the dependency graph includes the declarations from
+[`setup.py`](../setup.py) and
+[`requirements.txt`](../aws_connect/project/requirements.txt) before relying on
+Dependency Review. Unpinned declarations do not identify all resolved
+transitive packages shipped in the frozen builds.
 
 ### Optional GitHub App for protected branch sync
 
