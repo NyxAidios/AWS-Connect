@@ -1,0 +1,76 @@
+name: Auto Bump Patch on Dev
+
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - '**'
+      - '!.github/**'
+      - '!.gitignore'
+      - 'README.md'
+      - 'INSTALLATION.md'
+      - 'CONFIGURATION.md'
+      - 'AWS_PERMISSIONS.md'
+      - 'LICENSE.md'
+
+permissions:
+  contents: write
+
+jobs:
+  bump-version:
+    if: ${{ !github.event.created && github.event.head_commit.author.name != 'github-actions[bot]' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+
+      - name: Bump patch version
+        id: bump
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          from pathlib import Path
+          import re
+
+          version_file = Path("aws_connect/__version__.py")
+          text = version_file.read_text(encoding="utf-8")
+          match3 = re.search(r'__version__\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', text)
+          match2 = re.search(r'__version__\s*=\s*"([0-9]+\.[0-9]+)"', text)
+          if match3:
+              major, minor, patch = map(int, match3.group(1).split("."))
+              new_version = f"{major}.{minor}.{patch + 1}"
+              updated = re.sub(r'__version__\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"', f'__version__ = "{new_version}"', text)
+          elif match2:
+              major, minor = map(int, match2.group(1).split("."))
+              new_version = f"{major}.{minor}.0"
+              updated = re.sub(r'__version__\s*=\s*"[0-9]+\.[0-9]+"', f'__version__ = "{new_version}"', text)
+          else:
+              raise SystemExit("Unsupported or missing __version__ format in aws_connect/__version__.py")
+          version_file.write_text(updated, encoding="utf-8")
+
+          print(f"version={new_version}")
+          PY
+
+      - name: Sync spec version
+        run: |
+          python3 .github/scripts/sync_version.py
+
+      - name: Commit and push
+        run: |
+          if git diff --quiet; then
+            echo "No version changes detected."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add aws_connect/__version__.py aws-connect.spec setup.py
+          git commit -m "Auto-increment version to ${{ steps.bump.outputs.version }}"
+          git push

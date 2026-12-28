@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=AWS Connect
+Comment=AWS Connect GUI app
+Exec=aws-connect
+Icon=aws-connect
+Terminal=false
+Type=Application
+Categories=Network;

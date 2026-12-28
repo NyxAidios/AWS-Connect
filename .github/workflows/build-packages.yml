@@ -1,0 +1,863 @@
+name: Build Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Source branch, tag, or SHA (empty = selected workflow branch)'
+        type: string
+        required: false
+        default: ''
+      platforms:
+        description: 'Packages to build as downloadable artifacts (no release)'
+        type: choice
+        default: windows-macos
+        options: [windows-macos, windows, macos, all]
+  workflow_call:
+    inputs:
+      scheduled:
+        description: 'Whether this is a scheduled dependency build'
+        type: boolean
+        default: false
+      baseline_tag:
+        description: 'Exact comparison release tag, latest, or none'
+        type: string
+        required: false
+        default: 'latest'
+      ref:
+        description: 'Git ref to build from (branch, tag, or SHA)'
+        type: string
+        required: false
+        default: ''
+  pull_request:
+    branches:
+      - test
+    types: [closed]
+    paths:
+      - '**'
+      - '!.github/**'
+      - '!.gitignore'
+      - '!.git/**'
+      - 'README.md'
+      - 'INSTALLATION.md'
+      - 'CONFIGURATION.md'
+      - 'AWS_PERMISSIONS.md'
+      - 'LICENSE.md'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  prepare:
+    if: >-
+      inputs.scheduled == true ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'dev')
+    runs-on: ubuntu-latest
+    outputs:
+      build_number: ${{ steps.calc.outputs.build_number }}
+      source_sha: ${{ steps.calc.outputs.source_sha }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Calculate build number
+        id: calc
+        env:
+          ARTIFACT_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.scheduled != true }}
+        run: |
+          VERSION=$(python3 -c "exec(open('aws_connect/__version__.py').read()); print(__version__)")
+          if [[ "$ARTIFACT_ONLY" == 'true' ]]; then
+            BUILD_NUMBER="$GITHUB_RUN_NUMBER"
+          else
+            HIGHEST=$(git tag -l "v${VERSION}-build.*" | sed "s/v${VERSION}-build\.//" | sort -n | tail -1)
+            if [[ -z "$HIGHEST" ]]; then
+              BUILD_NUMBER=1
+            else
+              BUILD_NUMBER=$((HIGHEST + 1))
+            fi
+          fi
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Build number for version ${VERSION}: ${BUILD_NUMBER}"
+
+      - name: Restore release baseline
+        if: github.event_name != 'workflow_dispatch' || inputs.scheduled == true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASELINE_TAG: ${{ inputs.baseline_tag || 'latest' }}
+        run: python3 .github/scripts/check_dependency_versions.py --restore-only --baseline-tag "$BASELINE_TAG"
+
+      - name: Store release baseline
+        if: github.event_name != 'workflow_dispatch' || inputs.scheduled == true
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-baseline
+          path: release-baseline.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Summarize branch build
+        if: github.event_name == 'workflow_dispatch' && inputs.scheduled != true
+        env:
+          SOURCE_REF: ${{ inputs.ref || github.ref_name }}
+          SOURCE_SHA: ${{ steps.calc.outputs.source_sha }}
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          {
+            printf '## Branch Package Build\n\n'
+            printf 'Source: %s (%s)\n\n' "$SOURCE_REF" "$SOURCE_SHA"
+            printf 'Platforms: %s\n\n' "$PLATFORMS"
+            printf 'Download successful packages from the Artifacts section of [this run](%s/%s/actions/runs/%s).\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            printf 'Artifacts are retained for 30 days. No release or Git tag is created.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-rpm:
+    needs: [prepare]
+    if: inputs.scheduled != true && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all')
+    strategy:
+      matrix:
+        fedora_version: [44, 45]
+    runs-on: ubuntu-latest
+    container:
+      # Build Fedora desktop RPMs
+      image: fedora:${{ matrix.fedora_version }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          dnf install -y rpm-build rpmdevtools python3-devel python3-setuptools python3-pip
+          dnf install -y python3-pyyaml python3-jinja2
+          dnf install -y python3-wheel python3-build pyproject-rpm-macros
+          dnf install -y python3-pytest python3-pyqt6 python3-boto3 python3-botocore
+
+      - name: Setup RPM build environment
+        run: |
+          rpmdev-setuptree
+
+      - name: Sync version from Python to spec file
+        id: sync_version
+        env:
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          python3 .github/scripts/sync_version.py
+
+      - name: Get version info
+        id: get_version
+        run: |
+          VERSION=$(grep '^Version:' aws-connect.spec | awk '{print $2}')
+          RELEASE=$(grep '^Release:' aws-connect.spec | awk '{print $2}' | cut -d'%' -f1)
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "release=${RELEASE}" >> $GITHUB_OUTPUT
+          echo "Building version: ${VERSION}-${RELEASE}"
+
+      - name: Create source tarball
+        run: |
+          VERSION=${{ steps.get_version.outputs.version }}
+          mkdir -p aws-connect-${VERSION}
+          # Copy all files except .git and build artifacts
+          tar --exclude='.git' \
+              --exclude='*.rpm' \
+              --exclude='rpmbuild' \
+              --exclude="aws-connect-${VERSION}" \
+              --exclude='.pytest_cache' --exclude='__pycache__' \
+              --exclude='.coverage' --exclude='test-results' \
+              --exclude='build' --exclude='dist' --exclude='*.egg-info' \
+              --transform "s,^,aws-connect-${VERSION}/," \
+              -czf ~/rpmbuild/SOURCES/aws-connect-${VERSION}.tar.gz .
+
+      - name: Build RPM and run regression tests (%check)
+        run: |
+          rpmbuild -ba aws-connect.spec
+
+      - name: Upload RPM test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-rpm-fedora${{ matrix.fedora_version }}
+          path: ~/rpmbuild/test-results/*.xml
+          retention-days: 30
+
+      - name: List built RPMs
+        run: |
+          echo "Built RPMs:"
+          find ~/rpmbuild/RPMS ~/rpmbuild/SRPMS -name "*.rpm" -exec ls -lh {} \;
+
+      - name: Upload RPM artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: rpm-fedora${{ matrix.fedora_version }}
+          path: |
+            ~/rpmbuild/RPMS/noarch/*.rpm
+            ~/rpmbuild/SRPMS/*.rpm
+          retention-days: 30
+
+      - name: Store RPMs for release promotion
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: rpm-fedora${{ matrix.fedora_version }}-for-release
+          path: |
+            ~/rpmbuild/RPMS/noarch/*.rpm
+            ~/rpmbuild/SRPMS/*.rpm
+          retention-days: 90
+
+      - name: Comment on PR with build results
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
+        continue-on-error: true
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const version = '${{ steps.get_version.outputs.version }}';
+            const release = '${{ steps.get_version.outputs.release }}';
+            const fedora = '${{ matrix.fedora_version }}';
+            const status = '${{ job.status }}';
+            const emoji = status === 'success' ? '✅' : '❌';
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `${emoji} RPM build for Fedora ${fedora} ${status}\n\nVersion: ${version}-${release}.fc${fedora}`
+            });
+
+  build-deb:
+    needs: [prepare]
+    if: inputs.scheduled != true && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all')
+    strategy:
+      matrix:
+        ubuntu:
+          - version: "24.04"
+            tag: "2404"
+          - version: "26.04"
+            tag: "26"
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:${{ matrix.ubuntu.version }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y git python3 python3-pip python3-venv ruby ruby-dev build-essential
+          apt-get install -y python3-pyqt6 python3-boto3 python3-botocore
+          gem install --no-document fpm
+
+      - name: Install test tooling in isolated build environment
+        run: |
+          python3 -m venv --system-site-packages .build-venv
+          .build-venv/bin/python -m pip install ".[test]"
+
+      - name: Run regression tests before DEB packaging
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: .build-venv/bin/python -m pytest tests --verbose --junitxml=test-results/pytest.xml
+
+      - name: Upload DEB test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-deb-ubuntu${{ matrix.ubuntu.tag }}
+          path: test-results/*.xml
+          retention-days: 30
+
+      - name: Sync version from Python to spec file
+        id: sync_version
+        env:
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          python3 .github/scripts/sync_version.py
+
+      - name: Get version info
+        id: get_version
+        run: |
+          VERSION=$(grep '^Version:' aws-connect.spec | awk '{print $2}')
+          RELEASE=$(grep '^Release:' aws-connect.spec | awk '{print $2}' | cut -d'%' -f1)
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "release=${RELEASE}" >> $GITHUB_OUTPUT
+          echo "Building version: ${VERSION}-${RELEASE} for Ubuntu ${{ matrix.ubuntu.version }}"
+
+      - name: Build DEB package
+        run: |
+          VERSION="${{ steps.get_version.outputs.version }}"
+          RELEASE="${{ steps.get_version.outputs.release }}"
+          UBUNTU_TAG="${{ matrix.ubuntu.tag }}"
+
+          rm -rf package-root
+          install_dir=package-root/usr/lib/python3/dist-packages
+          .build-venv/bin/python -m pip install --no-deps --no-compile --target "$install_dir" .
+          install -Dm0755 "$install_dir/bin/aws-connect" package-root/usr/bin/aws-connect
+          rm -rf "$install_dir/bin"
+          sed -i '1c#!/usr/bin/python3' package-root/usr/bin/aws-connect
+          install -Dm0644 LICENSE.md package-root/usr/share/doc/aws-connect/LICENSE.md
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+          assert "/usr/lib/python3/dist-packages" in sys.path
+          root = Path("package-root")
+          local = root / "usr/local"
+          assert not (local.exists() or local.is_symlink()), "DEB payload must not own /usr/local"
+          assert (root / "usr/lib/python3/dist-packages/aws_connect/__init__.py").is_file()
+          assert (root / "usr/share/doc/aws-connect/LICENSE.md").read_bytes() == Path("LICENSE.md").read_bytes()
+          documentation = root / "usr/lib/python3/dist-packages/aws_connect/docs"
+          for name in ("README.md", "INSTALLATION.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md"):
+              assert (documentation / name).read_bytes() == Path(name).read_bytes()
+          launcher = root / "usr/bin/aws-connect"
+          assert launcher.read_text().splitlines()[0] == "#!/usr/bin/python3"
+          PY
+
+          mkdir -p package-root/usr/share/applications
+
+          if [ -f aws_connect/project/assets/desktop/aws-connect.desktop ]; then
+            install -m 0644 aws_connect/project/assets/desktop/aws-connect.desktop \
+              package-root/usr/share/applications/aws-connect.desktop
+          fi
+
+          python3 - <<'PY'
+          from pathlib import Path
+          from shutil import copyfile
+
+          source = Path("aws_connect/project/assets/icons/hicolor")
+          icons = sorted(source.glob("*/apps/aws-connect.png"))
+          if not icons:
+              raise FileNotFoundError(source)
+          icons.append(source / "scalable/apps/aws-connect.svg")
+          target = Path("package-root/usr/share/icons/hicolor")
+          for icon in icons:
+              destination = target / icon.relative_to(source)
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              copyfile(icon, destination)
+              destination.chmod(0o644)
+          PY
+
+          fpm -s dir -t deb \
+            -n aws-connect \
+            -v "${VERSION}" \
+            --iteration "${RELEASE}ubuntu${UBUNTU_TAG}" \
+            -a all \
+            --license "AGPL-3.0-only" \
+            --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --maintainer "AWS Connect <${GITHUB_REPOSITORY_OWNER_ID}+${GITHUB_REPOSITORY_OWNER}@users.noreply.github.com>" \
+            --description "AWS Connect GUI app" \
+            -d "python3 >= 3.12" \
+            -d "python3-pyqt6" \
+            -d "python3-boto3" \
+            -d "python3-botocore" \
+            -C package-root .
+
+      - name: List built DEBs
+        run: |
+          echo "Built DEBs:"
+          ls -lh *.deb
+
+      - name: Upload DEB artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: deb-ubuntu${{ matrix.ubuntu.tag }}
+          path: aws-connect_*ubuntu${{ matrix.ubuntu.tag }}_all.deb
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Comment on PR with build results
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
+        continue-on-error: true
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const version = '${{ steps.get_version.outputs.version }}';
+            const release = '${{ steps.get_version.outputs.release }}';
+            const ubuntu = '${{ matrix.ubuntu.version }}';
+            const ubuntuTag = '${{ matrix.ubuntu.tag }}';
+            const status = '${{ job.status }}';
+            const emoji = status === 'success' ? '✅' : '❌';
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `${emoji} DEB build on Ubuntu ${ubuntu} ${status}\n\nVersion: ${version}-${release}ubuntu${ubuntuTag}`
+            });
+
+  verify-ubuntu26-deb:
+    needs: [prepare, build-deb]
+    if: inputs.scheduled != true && needs.build-deb.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu_version: ["26.04", "26.10"]
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:${{ matrix.ubuntu_version }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Download the shared Ubuntu 26 DEB
+        uses: actions/download-artifact@v8
+        with:
+          name: deb-ubuntu26
+          path: ubuntu26
+
+      - name: Verify the installed Ubuntu 26 DEB
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          shopt -s nullglob
+          packages=("$PWD"/ubuntu26/aws-connect_*ubuntu26_all.deb)
+          if [[ ${#packages[@]} != 1 || ! -s ${packages[0]} ]]; then
+            echo "::error::Expected exactly one shared Ubuntu 26 DEB"
+            exit 1
+          fi
+          apt-get update
+          apt-get install -y --no-install-recommends "${packages[0]}"
+          /usr/bin/python3 -I - <<'PY'
+          from pathlib import Path
+
+          from aws_connect import app
+          from aws_connect.qt.help import HelpDialog
+          from aws_connect.qt_utils import ensure_qt_app
+
+          assert Path(app.__file__).is_relative_to("/usr/lib/python3/dist-packages")
+          qt_app = ensure_qt_app()
+          dialog = HelpDialog()
+          dialog.show()
+          qt_app.processEvents()
+          assert dialog.isVisible()
+          dialog.close()
+          PY
+
+      - name: Check out the test suite for Ubuntu 26.10
+        if: matrix.ubuntu_version == '26.10'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          path: source
+
+      - name: Run regression tests against the installed Ubuntu 26.10 package
+        if: matrix.ubuntu_version == '26.10'
+        working-directory: source
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          apt-get install -y python3-pytest python3-pytest-cov python3-setuptools
+          /usr/bin/python3 -I -m pytest tests --verbose --junitxml=test-results/pytest.xml
+
+      - name: Upload Ubuntu 26.10 test reports
+        if: always() && matrix.ubuntu_version == '26.10'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-deb-ubuntu2610
+          path: source/test-results/*.xml
+          retention-days: 30
+
+  build-windows:
+    needs: [prepare]
+    if: >-
+      inputs.scheduled == true || github.event_name != 'workflow_dispatch' ||
+      inputs.platforms == 'windows-macos' || inputs.platforms == 'windows' || inputs.platforms == 'all'
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r aws_connect/project/requirements.txt
+          # >=6.22.2: 6.22.1 breaks onefile launch via symlink/junction dirs
+          # ("parent process has different executable"), fixed in 6.22.2 (PR #9509).
+          pip install "pyinstaller>=6.22.2"
+
+      - name: Install test tooling
+        run: |
+          python -m pip install ".[test]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run regression tests before Windows freeze
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pytest tests --verbose --junitxml=test-results/pytest.xml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-windows-python315
+          path: test-results/*.xml
+          retention-days: 30
+
+      - name: Sync version from Python to spec file
+        env:
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          python .github/scripts/sync_version.py
+
+      - name: Get version info
+        id: get_version
+        run: |
+          $version = python -c "from aws_connect.__version__ import __version__; print(__version__)"
+          $release = "${{ needs.prepare.outputs.build_number }}"
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "release=$release" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Building version: $version-$release for Windows 11"
+
+      - name: Inject build number into version
+        env:
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          python .github/scripts/inject_build_number.py
+
+      - name: Capture Windows component versions
+        run: python .github/scripts/release_versions.py capture --output component-versions-windows.json
+
+      - name: Build Windows executable
+        run: |
+          pyinstaller --clean aws_connect/project/aws-connect.spec
+
+      - name: Rename executable
+        run: |
+          $version = "${{ steps.get_version.outputs.version }}"
+          $release = "${{ steps.get_version.outputs.release }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Move-Item -Force dist\aws-connect.exe dist\aws-connect-$version-$release-windows11.exe
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: exe-windows11
+          path: |
+            dist\aws-connect-*-*-windows11.exe
+            component-versions-windows.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Comment on PR with build results
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
+        continue-on-error: true
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const version = '${{ steps.get_version.outputs.version }}';
+            const status = '${{ job.status }}';
+            const emoji = status === 'success' ? '✅' : '❌';
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `${emoji} Windows 11 executable build ${status}\n\nVersion: ${version}`
+            });
+
+  build-macos:
+    needs: [prepare]
+    if: >-
+      inputs.scheduled == true || github.event_name != 'workflow_dispatch' ||
+      inputs.platforms == 'windows-macos' || inputs.platforms == 'macos' || inputs.platforms == 'all'
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+
+      - name: Install build dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          pip3 install -r aws_connect/project/requirements.txt
+          # >=6.22.2: 6.22.1 breaks onefile launch via symlink/junction dirs
+          # ("parent process has different executable"), fixed in 6.22.2 (PR #9509).
+          pip3 install "pyinstaller>=6.22.2"
+
+      - name: Install test tooling
+        run: python3 -m pip install ".[test]"
+
+      - name: Run regression tests before macOS freeze
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python3 -m pytest tests --verbose --junitxml=test-results/pytest.xml
+
+      - name: Upload macOS test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-macos-python315
+          path: test-results/*.xml
+          retention-days: 30
+
+      - name: Sync version from Python to spec file
+        env:
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          python3 .github/scripts/sync_version.py
+
+      - name: Get version info
+        id: get_version
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          from pathlib import Path
+
+          version_file = Path("aws_connect/__version__.py")
+          namespace = {}
+          exec(version_file.read_text(encoding="utf-8"), namespace)
+          version = namespace["__version__"]
+
+          release = None
+          for line in Path("aws-connect.spec").read_text(encoding="utf-8").splitlines():
+              if line.startswith("Release:"):
+                  release = line.split()[1].split("%", 1)[0]
+                  break
+          if not release:
+              raise SystemExit("Release not found in aws-connect.spec")
+
+          print(f"version={version}")
+          print(f"release={release}")
+          PY
+
+      - name: Inject build number into version
+        env:
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+        run: |
+          python3 .github/scripts/inject_build_number.py
+
+      - name: Capture macOS component versions
+        run: python3 .github/scripts/release_versions.py capture --output component-versions-macos.json
+
+      - name: Build macOS app bundle
+        run: |
+          pyinstaller --clean aws_connect/project/aws-connect.spec
+
+      - name: Package macOS app bundle
+        run: |
+          version="${{ steps.get_version.outputs.version }}"
+          release="${{ steps.get_version.outputs.release }}"
+          cd dist
+          mv aws-connect.app "aws-connect-${version}-${release}-macos.app"
+          ditto -c -k --sequesterRsrc --keepParent "aws-connect-${version}-${release}-macos.app" "aws-connect-${version}-${release}-macos.app.zip"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: zip-macos
+          path: |
+            dist/aws-connect-*-*-macos.app.zip
+            component-versions-macos.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Comment on PR with build results
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
+        continue-on-error: true
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const version = '${{ steps.get_version.outputs.version }}';
+            const status = '${{ job.status }}';
+            const emoji = status === 'success' ? '✅' : '❌';
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `${emoji} macOS app bundle build ${status}\n\nVersion: ${version}`
+            });
+
+  create-test-release:
+    needs: [prepare, build-rpm, build-deb, verify-ubuntu26-deb, build-windows, build-macos]
+    if: >-
+      always() &&
+      (github.event_name != 'workflow_dispatch' || inputs.scheduled == true) &&
+      needs.prepare.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      needs.build-macos.result == 'success' &&
+      (inputs.scheduled == true ||
+        (needs.build-rpm.result == 'success' && needs.build-deb.result == 'success' &&
+         needs.verify-ubuntu26-deb.result == 'success'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+
+      - name: Get version info
+        id: get_version
+        run: |
+          VERSION=$(grep '^Version:' aws-connect.spec | awk '{print $2}')
+          RELEASE=$(grep '^Release:' aws-connect.spec | awk '{print $2}' | cut -d'%' -f1)
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "release=${RELEASE}" >> $GITHUB_OUTPUT
+          echo "Releasing version: ${VERSION}-${RELEASE}"
+
+      - name: Download Fedora 44 RPMs
+        if: inputs.scheduled != true
+        uses: actions/download-artifact@v8
+        with:
+          name: rpm-fedora44
+          path: ./rpms/fedora44
+
+      - name: Download Fedora 45 RPMs
+        if: inputs.scheduled != true
+        uses: actions/download-artifact@v8
+        with:
+          name: rpm-fedora45
+          path: ./rpms/fedora45
+
+      - name: Download Ubuntu 24.04 DEBs
+        if: inputs.scheduled != true
+        uses: actions/download-artifact@v8
+        with:
+          name: deb-ubuntu2404
+          path: ./debs/ubuntu2404
+
+      - name: Download the shared Ubuntu 26 DEB
+        if: inputs.scheduled != true
+        uses: actions/download-artifact@v8
+        with:
+          name: deb-ubuntu26
+          path: ./debs/ubuntu26
+
+      - name: Download Windows 11 executable
+        uses: actions/download-artifact@v8
+        with:
+          name: exe-windows11
+          path: ./windows
+
+      - name: Download macOS executable
+        uses: actions/download-artifact@v8
+        with:
+          name: zip-macos
+          path: ./macos
+
+      - name: Download release baseline
+        uses: actions/download-artifact@v8
+        with:
+          name: release-baseline
+          path: ./baseline
+
+      - name: Create Test Release and Upload RPMs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPENDENCY_ONLY: ${{ inputs.scheduled == true }}
+        run: |
+          VERSION="${{ steps.get_version.outputs.version }}"
+          BUILD_NUMBER="${{ needs.prepare.outputs.build_number }}"
+          TAG="v${VERSION}-test.${BUILD_NUMBER}"
+
+          BRANCH="${GITHUB_REF##*/}"
+
+            # Create release notes
+            sed -e "s/{{VERSION}}/${VERSION}/g" \
+              -e "s/{{BRANCH}}/${BRANCH}/g" \
+              .github/release-notes/test.md > release-notes.md
+
+          python3 .github/scripts/release_versions.py assemble \
+            --windows ./windows/component-versions-windows.json \
+            --macos ./macos/component-versions-macos.json \
+            --baseline ./baseline/release-baseline.json \
+            --tag "$TAG" --output dep-versions.json
+          python3 .github/scripts/release_versions.py render \
+            --manifest dep-versions.json --tag "$TAG" --notes release-notes.md
+
+          RPM_FILES=()
+          DEB_FILES=()
+          if [[ "$DEPENDENCY_ONLY" == 'true' ]]; then
+            printf '\n<!-- aws-connect: dependency-only -->\n' >> release-notes.md
+          else
+            RPM_FILES=(
+              "./rpms/fedora44/RPMS/noarch/aws-connect-${VERSION}-${BUILD_NUMBER}.fc44.noarch.rpm"
+              "./rpms/fedora45/RPMS/noarch/aws-connect-${VERSION}-${BUILD_NUMBER}.fc45.noarch.rpm"
+            )
+            DEB_FILES=(
+              "./debs/ubuntu2404/aws-connect_${VERSION}-${BUILD_NUMBER}ubuntu2404_all.deb"
+              "./debs/ubuntu26/aws-connect_${VERSION}-${BUILD_NUMBER}ubuntu26_all.deb"
+            )
+            for package in "${RPM_FILES[@]}" "${DEB_FILES[@]}"; do
+              if [[ ! -s "$package" ]]; then
+                echo "::error::Missing or empty Linux package: $package"
+                exit 1
+              fi
+            done
+          fi
+          mapfile -t EXE_FILES < <(find ./windows -name "*.exe" -type f)
+          mapfile -t MAC_FILES < <(find ./macos -name "*-macos.app.zip" -type f)
+
+          # Create release with noarch RPM files only
+          gh release create "${TAG}" \
+            --target "${{ needs.prepare.outputs.source_sha }}" \
+            --title "Test Release ${VERSION} Build ${BUILD_NUMBER}" \
+            --notes-file release-notes.md \
+            --prerelease \
+            "${RPM_FILES[@]}" "${DEB_FILES[@]}" "${EXE_FILES[@]}" "${MAC_FILES[@]}" dep-versions.json
+
+          echo "Release URL: $(gh release view ${TAG} --json url -q .url)"
+          echo "release_url=$(gh release view ${TAG} --json url -q .url)" >> $GITHUB_OUTPUT
+        id: create_release
+
+      - name: Tag build number
+        run: |
+          VERSION="${{ steps.get_version.outputs.version }}"
+          BUILD_NUMBER="${{ needs.prepare.outputs.build_number }}"
+          git tag "v${VERSION}-build.${BUILD_NUMBER}"
+          git push origin "v${VERSION}-build.${BUILD_NUMBER}"
+
+      - name: Comment on PR with release info
+        if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
+        continue-on-error: true
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const version = '${{ steps.get_version.outputs.version }}';
+            const releaseUrl = '${{ steps.create_release.outputs.release_url }}';
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `🧪 Test Release v${version} has been published!\n\n[View Test Release](${releaseUrl})\n\n⚠️ This is a pre-release for testing purposes.`
+            });

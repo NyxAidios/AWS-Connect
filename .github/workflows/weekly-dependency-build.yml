@@ -1,0 +1,149 @@
+name: Weekly Dependency Build
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'  # Every Monday at 06:00 UTC
+  workflow_dispatch:       # Manual trigger; builds only when versions changed
+    inputs:
+      force_build:
+        description: 'Build even if no dependency/Python version changed'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  check-dependencies:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      stable_ready: ${{ steps.stable.outputs.ready }}
+      deps_changed: ${{ steps.check.outputs.deps_changed }}
+      version_report: ${{ steps.check.outputs.version_report }}
+      baseline_tag: ${{ steps.baseline.outputs.baseline_tag }}
+      source_sha: ${{ steps.source.outputs.sha }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Check for a published stable release of this version
+        id: stable
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          version=$(python3 -c 'import runpy; print(runpy.run_path("aws_connect/__version__.py")["__version__"])')
+          ready=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq --arg tag "v${version}" 'any(.[][]; .tag_name == $tag and .draft == false and .prerelease == false and .published_at != null)')
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          if [[ "$ready" != true ]]; then
+            echo "No published stable release v${version}. Skipping the dependency-only build until a full release is published."
+          fi
+
+      - name: Set up Python
+        if: steps.stable.outputs.ready == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+
+      - name: Record source revision
+        if: steps.stable.outputs.ready == 'true'
+        id: source
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore release baseline
+        if: steps.stable.outputs.ready == 'true'
+        id: baseline
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/check_dependency_versions.py --restore-only
+
+      - name: Check for dependency changes
+        if: steps.stable.outputs.ready == 'true'
+        id: check
+        run: python3 .github/scripts/check_dependency_versions.py
+
+  trigger-build:
+    needs: check-dependencies
+    if: >-
+      needs.check-dependencies.outputs.stable_ready == 'true' &&
+      (needs.check-dependencies.outputs.deps_changed == 'true' || inputs.force_build)
+    uses: ./.github/workflows/build-packages.yml
+    with:
+      scheduled: true
+      baseline_tag: ${{ needs.check-dependencies.outputs.baseline_tag }}
+      ref: ${{ needs.check-dependencies.outputs.source_sha }}
+
+  notify-failure:
+    needs: [check-dependencies, trigger-build]
+    if: always() && (needs.check-dependencies.result == 'failure' || needs.trigger-build.result == 'failure')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Create or update failure issue
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const dateStr = new Date().toISOString().slice(0, 10);
+            const title = `Weekly dependency build failed - ${dateStr}`;
+            const versionReport = process.env.VERSION_REPORT || '_Not available_';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+            const body = [
+              '## Weekly Dependency Build Failed\n',
+              'The dependency check or weekly build failed. See the workflow logs for the affected step.\n',
+              '### Dependency Versions Detected\n',
+              versionReport,
+              '\n### Details',
+              `- **Workflow run**: ${runUrl}`,
+              `- **Triggered**: ${new Date().toISOString()}\n`,
+              'Please investigate the build logs and update the code if needed.'
+            ].join('\n');
+
+            // Check for an existing open issue with the same label
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'weekly-build-failure',
+              per_page: 5
+            });
+
+            if (issues.length > 0) {
+              // Append a comment to the existing issue
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issues[0].number,
+                body: `## Build failed again - ${dateStr}\n\n${versionReport}\n\n[Workflow run](${runUrl})`
+              });
+              core.info(`Commented on existing issue #${issues[0].number}`);
+            } else {
+              // Create a new issue
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: title,
+                body: body,
+                labels: ['weekly-build-failure']
+              });
+              core.info('Created new failure issue');
+            }
+        env:
+          VERSION_REPORT: ${{ needs.check-dependencies.outputs.version_report }}
+
+  notify-skip:
+    needs: check-dependencies
+    if: needs.check-dependencies.outputs.deps_changed == 'false' && !inputs.force_build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Log skip
+        run: echo "No dependency or Python version changes detected. Build skipped."

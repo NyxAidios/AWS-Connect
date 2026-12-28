@@ -1,0 +1,693 @@
+# CI/CD and Release Process
+
+This document describes the Git workflow and automated build/release process for aws-connect packages.
+
+## Overview
+
+We use a three-branch Git flow with automated RPM building and promotion:
+
+- **`dev`** - Active development branch
+- **`test`** - Testing/staging branch (builds RPMs automatically)
+- **`main`** - Production/release branch (promotes tested packages)
+
+## Version Management
+
+**Single Source of Truth**: Version is maintained in [`aws_connect/__version__.py`](../aws_connect/__version__.py)
+
+The version is automatically synced to [`aws-connect.spec`](../aws-connect.spec)
+and [`setup.py`](../setup.py) by CI/CD workflows and helper scripts.
+
+### Automatic Version Increment (Recommended)
+
+The [Auto Bump Patch on Dev](workflows/auto-bump-dev.yml) GitHub action is the
+only automatic version increment mechanism. No local setup is required.
+
+- Each eligible push to `dev` increments the patch once, regardless of the number
+  of commits pushed (e.g., `0.3.44` becomes `0.3.45`).
+- Pushes changing only `.github/**` or `.gitignore` are ignored.
+  Root-level `README.md`, `INSTALLATION.md`, `CONFIGURATION.md`,
+  `AWS_PERMISSIONS.md`, and `LICENSE.md` are bundled Help resources, so changes to any participate in normal versioning, PR
+  validation, package builds, and stable promotion through `dev` -> `test` ->
+  `main`. Non-bundled `.github` documentation-only changes retain their skips.
+- The action synchronizes all three version files and commits the result to
+  remote `dev` as `github-actions[bot]`; its own commits do not cause another bump.
+- Major and minor versions remain developer-controlled.
+
+**Example workflow:**
+```bash
+# Make your changes
+git add .
+git commit -m "Add feature"
+
+# Push to dev; GitHub Actions then increments the patch remotely
+git push origin dev
+
+# Wait for Auto Bump Patch on Dev to finish, then get its version commit
+git pull --ff-only origin dev
+```
+
+The version changes **after** the push, not in your local working tree. Wait for
+the action to finish and pull its commit before the next push or a release PR.
+
+### Major and Minor Version Changes
+
+To start a new release series at patch zero, deliberately set a **two-component**
+version. The action adds `.0` instead of incrementing the previous patch:
+
+| Current Version | Intended Release | Set `__version__` To | Action Result |
+|-----------------|------------------|----------------------|---------------|
+| `0.3.44` | Minor release `0.4.0` | `"0.4"` | `0.4.0` |
+| `0.3.44` | Major release `1.0.0` | `"1.0"` | `1.0.0` |
+
+1. Start from an up-to-date `dev`:
+  ```bash
+  git checkout dev
+  git pull --ff-only origin dev
+  ```
+
+2. Edit `aws_connect/__version__.py`. For the minor release, use:
+   ```python
+  __version__ = "0.4"
+   ```
+  For the major release, use `__version__ = "1.0"` instead.
+
+3. Synchronize the spec and setup versions (the script also updates the RPM
+  changelog):
+   ```bash
+   python3 .github/scripts/sync_version.py
+   ```
+
+4. Commit all three files and push the release-series change to `dev`:
+   ```bash
+  git add aws_connect/__version__.py aws-connect.spec setup.py
+  git commit -m "Start release series 0.4"
+  git push origin dev
+   ```
+  For the major release, use the commit message `Start release series 1.0`.
+
+5. Wait for **Auto Bump Patch on Dev** to succeed. It commits `0.4.0` (or `1.0.0`)
+  to all three files. Pull that commit:
+   ```bash
+  git pull --ff-only origin dev
+   ```
+
+6. Open the release PR **from `dev` to `test`** using this normalized version.
+  After testing the built packages, open the PR **from `test` to `main`** to
+  promote them. Do not make another eligible push to `dev` until the release PR
+  has merged into `test` if you need patch zero: an open PR follows `dev`, and
+  the next push increments it to `.1`.
+
+**Do not set `0.4.0` or `1.0.0` before pushing to `dev` when you want that exact
+release.** A three-component version is always treated as a normal patch bump,
+so those inputs become `0.4.1` and `1.0.1`. The temporary two-component version
+must be normalized by the action before testing or releasing packages.
+
+## Git Workflow
+
+### 1. Development Phase
+
+```bash
+# Create feature branch from dev
+git checkout dev
+git pull origin dev
+git checkout -b feature/my-feature
+
+# Make changes and commit
+git add .
+git commit -m "Add my feature"
+
+# Push and create PR to dev
+git push origin feature/my-feature
+```
+
+Create a Pull Request to `dev` branch. After review and merge, the feature is in `dev`.
+
+### 2. Testing Phase
+
+When ready to test, create a PR from `dev` to `test`:
+
+```bash
+git checkout dev
+# Wait for the version action to finish before pulling
+git pull --ff-only origin dev
+```
+
+Open the PR directly from **`dev` to `test`**, not from an intermediate release
+branch. PR validation enforces this branch flow.
+
+**What happens on merge to `test`:**
+- `.github/workflows/build-packages.yml` triggers automatically
+- Syncs version from `__version__.py` to spec file
+- Builds RPM packages for Fedora 44 and 45 using Fedora containers
+- Builds separate DEBs for Ubuntu 24.04 LTS and Ubuntu 26 (built on 26.04 LTS, verified on 26.04 LTS and 26.10)
+- Builds a Windows 11 single-file executable using PyInstaller on Windows runners
+- Builds a macOS app bundle using PyInstaller on macOS runners
+- Uploads artifacts to GitHub Actions (retained for 90 days for release)
+- Comments on PR with build status
+
+### 3. Production Release
+
+After testing is complete, promote to production:
+
+```bash
+git checkout test
+git pull --ff-only origin test
+```
+
+Open the PR directly from **`test` to `main`**. PR validation rejects other source
+branches.
+
+**What happens on merge to `main`:**
+- `.github/workflows/promote-packages.yml` triggers automatically
+- Downloads previously built RPMs, DEBs, Windows EXEs, and macOS zips from the test pre-release (no rebuild!)
+- Fails before replacing the stable release if any required package is missing or its download fails
+- Creates a GitHub Release with version tag (e.g., `v0.2.18`)
+- Attaches all RPM, DEB, Windows EXE, and macOS zip packages to the release
+- Comments on PR with release link
+
+## RPM Package Naming
+
+Packages are built for Fedora 44 and 45.
+Promotion, including same-version carry-forward, selects only these targets.
+Downloaded Actions RPM artifacts preserve `RPMS/noarch/` and `SRPMS/` under
+each target's artifact directory. Test releases attach only the binary RPM
+from `RPMS/noarch/`.
+
+Package naming convention:
+```
+aws-connect-{version}-{release}.fc{44,45}.noarch.rpm
+```
+
+Example:
+```
+aws-connect-0.2.18-1.fc44.noarch.rpm
+aws-connect-0.2.18-1.fc45.noarch.rpm
+```
+
+## DEB Package Naming
+
+Ubuntu 24.04 LTS retains its own DEB. The shared `ubuntu26` DEB is built on
+Ubuntu 26.04 LTS and is also installed and tested on Ubuntu 26.10. Use a new
+application version or build number for the switch so the shared DEB upgrades
+either previously released, distro-specific Ubuntu 26 package.
+
+Package naming convention:
+```
+aws-connect_{version}-{release}ubuntu{2404,26}_all.deb
+```
+
+Example:
+```
+aws-connect_0.2.18-1ubuntu2404_all.deb
+aws-connect_0.2.18-1ubuntu26_all.deb
+```
+
+## Windows Package Naming
+
+Single-file executables are built for Windows 11.
+
+Package naming convention:
+```
+aws-connect-{version}-{release}-windows11.exe
+```
+
+Example:
+```
+aws-connect-0.2.18-1-windows11.exe
+```
+
+## macOS Package Naming
+
+App bundles are built for macOS.
+
+Package naming convention:
+```
+aws-connect-{version}-{release}-macos.app.zip
+```
+
+Example:
+```
+aws-connect-0.2.18-1-macos.app.zip
+```
+```
+
+## Local Development and Testing
+
+### Automated Test Gates
+
+- PRs to `test` run the complete headless pytest suite on Python 3.12 and 3.15
+  for source, test, packaging, bundled Help documentation, or test/build configuration changes. Both matrix
+  jobs run independently (`fail-fast: false`) and upload version-specific reports.
+  Branch-flow checks are unchanged; unbundled `.github` docs retain their skips.
+- Each PR matrix job installs `.[test,dev]` and checks Black formatting plus
+  all configured Ruff rules (`E4`, `E7`, `E9`, `F`, `I`) before pytest. The `dev`
+  extra bounds Black to its accepted major version and pins Ruff;
+  Black's accepted major version and the shared 120-character/Python 3.12 targets live
+  in `pyproject.toml`. Checks include `.github/scripts`, the extensionless
+  launcher, and the Python PyInstaller spec. Changes to these checked paths,
+  including the root launcher, trigger PR validation. Native/frozen package test
+  dependencies and runtime dependencies remain unchanged.
+- The `test` ruleset requires `enforce` and the stable, non-matrix `validate`
+  check. Python tests run under `validate-python`; `validate` aggregates branch
+  enforcement, filtering, and the matrix outcome. Failed, cancelled, or missing
+  results fail the gate. A successful doc-only filter allows the intentional
+  skipped Python matrix. Keep the required check name independent of versions.
+- Python 3.12 is the runtime minimum for source/pip, RPM, and DEB packages.
+  RPM/DEB builds retain their distribution-provided Python and Qt/AWS libraries.
+  Console login uses a refreshable AWS CLI credential provider when those SDKs
+  lack native login/CRT support; do not force SDK upgrades in native package jobs.
+- Version-bump and weekly dependency jobs also use Python 3.15.
+- PR validation installs `libegl1`, `libgl1`, `libxkbcommon0`, `libglib2.0-0t64`,
+  `libdbus-1-3`, and `libfontconfig1` before importing pip-installed PyQt6.
+  `QT_QPA_PLATFORM=offscreen` does not remove these shared-library requirements.
+- Fedora 44/45 RPM builds install explicit test BuildRequires and execute
+  `%check` using `%pytest`. Tests import the installed buildroot package, not
+  the checkout. JUnit output goes to `~/rpmbuild/test-results/pytest-results.xml`
+  so it survives successful RPM build-directory cleanup.
+  Installed-buildroot checks require all five Help documents inside the package.
+- Ubuntu DEB builds use a `--system-site-packages` build venv. Native Qt/AWS
+  packages are required on every supported target. Ubuntu 24.04 and 26.04 run
+  the native regression suite before packaging. The same Ubuntu 26 archive
+  must then pass an APT install and offscreen Qt smoke check in clean 26.04
+  and 26.10 containers. Ubuntu 26.10 also runs the full suite against the
+  installed DEB. Both checks must pass before a full test release is published.
+  Python sources are staged without bytecode into `/usr/lib/python3/dist-packages`,
+  not the venv's versioned `site-packages`. The staged launcher is rewritten to
+  `/usr/bin/python3`; an in-build layout/shebang check runs before `fpm`.
+  Staging also verifies that bundled Help matches the canonical Markdown bytes.
+  The license is also staged at `/usr/share/doc/aws-connect/LICENSE.md` and checked
+  against the canonical bytes.
+  The layout check rejects `/usr/local`, including empty directories and symlinks.
+  Keep explicit `pip --target` staging; prefix-based installs can use Ubuntu's
+  `/usr/local` scheme. Upgrades from legacy DEBs may still warn when dpkg cannot
+  remove old non-empty `/usr/local` directories. This is old-package directory
+  cleanup, not recursive deletion; do not add cleanup scripts to silence it.
+- Windows and macOS use Python 3.15 and run tests before PyInstaller freezing.
+  Frozen requirements install `boto3[crt]>=1.41.0` for native console login;
+  source installations can request the same optional dependencies with `.[login]`.
+  Windows explicitly propagates `$LASTEXITCODE`. Scheduled frozen builds inherit
+  the same interpreter and test gates.
+- Each job uploads uniquely named JUnit artifacts with `if: always()`, retained
+  for 30 days. PR validation also uploads `coverage.xml`; coverage has no initial
+  percentage threshold. Failed assertions, collection errors, or Qt crashes
+  fail the test/build step. Do not use `continue-on-error`, a unittest fallback,
+  `--nocheck`, or shell pipelines that hide the failure.
+- Release creation retains its successful-build dependency checks. An upload or
+  informational PR comment cannot turn a failed test/build into a successful job.
+
+Local test commands and scope are in [Testing.md](../tests/Testing.md). For native
+RPM checks, install the spec's BuildRequires and use `rpmbuild -ba aws-connect.spec`.
+`setup.py` stages the canonical `README.md`, `INSTALLATION.md`,
+`CONFIGURATION.md`, `AWS_PERMISSIONS.md`, and `LICENSE.md`
+under `aws_connect/docs` when building wheels. RPM/DEB installs inherit those
+resources; PyInstaller explicitly includes the same layout for frozen builds.
+Editable installs map to the canonical sources without maintaining copies.
+These are user-facing guides for overview/usage, installation, configuration,
+and permissions, plus the verbatim GNU AGPLv3 license. Help shows License before
+the final About tab; implementation and build decisions stay in developer guides.
+Package metadata declares `AGPL-3.0-only`; Python distributions include the license
+in their metadata, and RPM also installs it using `%license`.
+The frozen spec selects `hicolor/1024x1024/apps/aws-connect.png` from the icon
+asset directory on Linux, `aws-connect.ico` on Windows, and `aws-connect.icns`
+on macOS. It also bundles the PNG as `aws-connect.png` at the resource root for
+Qt's fallback lookup on all platforms. Source-mode PNG fallback reads the same
+hicolor asset relative to the application module.
+
+Windows/macOS freezing filters boto3/botocore service-data directories to
+`ec2`, `ecs`, `eks`, `rds`, `s3`, `ssm`, `sts`, `sso`, `sso-oidc`, and `signin`, retaining
+their complete models plus shared SDK metadata and certificates. `awscrt` stays
+bundled for native login; `ssm` supports app-owned port-forward session creation.
+A source-only QtGui hook removes unused platform and
+image plugins before native dependency discovery; native Windows/Cocoa and
+offscreen platforms, PNG/ICO/ICNS/SVG support, styles, platform themes,
+accessibility, and TLS plugins remain. Unused Qt translation catalogs are
+omitted. Linux freezing, native Linux dependencies, bytecode optimization, and
+symbol-stripping settings are unchanged. Keep the allowlist/hook and their
+executable regressions aligned when adding services or image formats.
+
+The source archive includes tests and their build-script fixtures; installed
+application packages do not include the test suite. `aws_connect/project` is
+also source-only: its spec, hooks, requirements, and desktop/icon assets remain build
+inputs in source archives, but are excluded from installed package data.
+Native and frozen builds copy their required desktop/icon assets explicitly.
+Linux RPM/DEB staging reads the PNGs in
+`aws_connect/project/assets/icons/hicolor/<size>/apps/aws-connect.png` and
+preserves each path relative to `hicolor`, installing every supplied size as
+`/usr/share/icons/hicolor/<size>/apps/aws-connect.png` with mode `0644`.
+The approved `scalable/apps/aws-connect.svg` from that same hicolor source
+tree is also installed unchanged at
+`/usr/share/icons/hicolor/scalable/apps/aws-connect.svg` with mode `0644`.
+Missing PNGs or the approved SVG fail staging; RPM's file list includes both.
+Other SVGs are not installed. The SVG check permits editable text and editor
+metadata; both Linux staging regressions verify the exact PNG-plus-SVG file set,
+contents, permissions, and missing-asset failures.
+
+### Verification Limits
+
+Offline unit/Qt and SDK-model tests do not certify live AWS permissions, a real
+terminal emulator, or frozen-binary startup. Native runners remain necessary for
+Windows/macOS and distribution-specific dependencies. The PR matrix exercises
+the Python 3.12 minimum and Python 3.15; distro jobs exercise their native SDK
+and Qt versions rather than replacing them with the latest PyPI libraries.
+
+Linux package targets are Fedora and Ubuntu only. The local
+`build-helper.sh build-all` builds Fedora 44 and 45 using the same native
+Python/Qt/AWS dependencies and RPM test gate as CI. Artifacts are stored under
+`rpmbuild/fedora44` and `rpmbuild/fedora45`.
+
+### Prerequisites
+
+```bash
+# For local RPM builds
+sudo dnf install rpm-build rpmdevtools python3-devel python3-setuptools
+
+# For container-based builds (recommended)
+sudo dnf install podman
+```
+
+### Helper Script
+
+Use the build helper script for common tasks:
+
+```bash
+# Check version consistency
+.github/scripts/build-helper.sh version
+
+# Sync version from __version__.py to spec file
+.github/scripts/build-helper.sh sync-version
+
+# Build RPM for your current system
+.github/scripts/build-helper.sh build-local
+
+# Build RPMs for Fedora versions using containers
+.github/scripts/build-helper.sh build-all
+
+# Clean build artifacts
+.github/scripts/build-helper.sh clean
+```
+
+### Manual Local RPM Build
+
+```bash
+# Sync version
+python3 .github/scripts/sync_version.py
+
+# Setup RPM build environment
+rpmdev-setuptree
+
+# Create source tarball
+VERSION=$(grep '^Version:' aws-connect.spec | awk '{print $2}')
+tar --exclude='.git' --exclude='*.rpm' --exclude='rpmbuild' \
+    --transform "s,^,aws-connect-${VERSION}/," \
+    -czf ~/rpmbuild/SOURCES/aws-connect-${VERSION}.tar.gz .
+
+# Build RPM
+rpmbuild -ba aws-connect.spec
+
+# Find built RPMs
+find ~/rpmbuild/RPMS ~/rpmbuild/SRPMS -name "*.rpm"
+```
+
+For DEB packages and desktop executables, use the CI workflows which build in Ubuntu, Windows, and macOS environments.
+
+Linux desktop integration uses:
+- [aws_connect/project/assets/desktop/aws-connect.desktop](../aws_connect/project/assets/desktop/aws-connect.desktop)
+- [aws_connect/project/assets/icons/README.md](../aws_connect/project/assets/icons/README.md)
+
+## GitHub Actions Workflows
+
+Package build jobs use `contents: read`; only their release-publishing job grants
+`contents: write`. Promotion also grants `contents: write`. Both workflows grant
+`pull-requests: write` for PR comments. `issues: write` alone does not authorize
+those PR comments. The weekly caller also grants `pull-requests: write`, because
+reusable workflows cannot elevate caller permissions; it retains `issues: write`
+for failure-issue notifications. PR comments remain restricted to same-repository,
+non-fork PRs. The weekly workflow passes no custom secrets to the reusable
+workflow; it can use the built-in `GITHUB_TOKEN`.
+
+### 1. Validate PR (`.github/workflows/validate-pr.yml`)
+
+**Triggers:** PRs to `dev`, `test`, or `main`
+
+**Actions:**
+- Requires same-repository `dev` -> `test` and `test` -> `main` PRs. A branch
+  with the same name in a fork does not qualify.
+- On source-affecting PRs to `test`, checks formatting with the configured Black major and
+  Python lint with pinned Ruff, then runs headless pytest on Python 3.12 and 3.15
+- Checks version consistency between `__version__.py` and spec file
+- Validates spec file syntax
+- Checks Python syntax
+- Tests package import
+
+### 2. Build Packages (`.github/workflows/build-packages.yml`)
+
+**Triggers:** Merged PR from `dev` to `test`, manual dispatch on any branch, or
+the reusable weekly dependency workflow.
+
+**Release-build actions:**
+- Builds RPM packages for Fedora 44 and 45
+- Builds Ubuntu 24.04 and shared Ubuntu 26 DEBs; installs and checks the shared DEB on both 26.04 and 26.10
+- Builds Windows 11 single-file executable
+- Builds macOS single-file executable
+- Checks out one resolved source SHA across all build jobs and targets the test
+  release tag at that commit
+- Captures installed Python/Qt/AWS/CRT component versions separately on Windows and
+  macOS immediately before freezing, using
+  [`release_versions.py`](scripts/release_versions.py)
+- Publishes a validated `dep-versions.json` manifest alongside the binaries in
+  the initial release creation, with a **Component Versions** table on every
+  test release, including ordinary PR builds
+- Stores artifacts for 90 days (for promotion)
+- Comments on PR with build results
+
+#### Manual Branch Builds
+
+Test `dev` or a feature branch without merging it into `test` or publishing a
+release:
+
+1. Push the branch to this repository.
+2. Open **Actions > Build Packages > Run workflow** and select the branch.
+3. Leave **ref** empty to build the selected branch. To build an older branch
+  without the updated workflow, select `dev` instead and enter that source
+  branch, tag, or commit SHA in **ref**.
+4. Choose **platforms**: `windows-macos` (default), `windows`, `macos`, or `all`
+  (also builds every supported RPM and DEB).
+5. Open the run and download `exe-windows11` and/or `zip-macos` from **Artifacts**.
+  Extract the artifact archive; the macOS artifact contains the app's own ZIP.
+
+Build jobs run the full regression suite on their native runners before
+packaging. Successful packages and test reports remain available for **30 days**,
+including successful platforms when another platform fails. The preparation
+job's summary records the resolved source ref/SHA and links to the run. With
+`platforms=all`, `deb-ubuntu26` is the only Ubuntu 26 package artifact; check the
+Ubuntu 26 verification jobs before using it.
+
+Manual builds use the Actions run number in package filenames. They do not
+create releases or Git tags, restore release baselines, or reserve release build
+numbers, even when run from `main` or with `platforms=all`. These artifacts are
+for testing only and cannot be promoted. PR and weekly dependency release builds
+retain their normal publishing behavior.
+
+With GitHub CLI, run the workflow from `dev` while checking out a feature branch:
+
+```bash
+gh workflow run build-packages.yml --ref dev -f ref=feature/my-feature -f platforms=windows-macos
+gh run list --workflow build-packages.yml --event workflow_dispatch --limit 5
+gh run watch RUN_ID
+gh run download RUN_ID -n exe-windows11 -D downloads/windows
+gh run download RUN_ID -n zip-macos -D downloads/macos
+```
+
+Replace `RUN_ID` with the run's ID. The updated workflow must first be pushed to
+`dev` (or whichever workflow branch you select).
+
+### 3. Promote Packages (`.github/workflows/promote-packages.yml`)
+
+**Triggers:** Merged PR to `main`
+
+**Actions:**
+- Requires exactly one nonempty Linux package for each target: Fedora 44,
+  Fedora 45, Ubuntu 24.04, and shared Ubuntu 26. Full builds take all of them
+  from the selected test pre-release. Only a test pre-release explicitly
+  marked as dependency-only and containing no Linux assets can carry all
+  four packages forward from the same-version stable release.
+- Fails on a download error or an incomplete Linux package set, before
+  deleting or replacing any stable release. Older test/stable releases with
+  separate Ubuntu 26 builds need a fresh full build before promotion.
+- Creates GitHub Release with semantic version tag
+- Attaches the verified RPMs, DEBs, Windows EXE, and macOS app ZIP to the release
+- Requires a complete `dep-versions.json` manifest belonging to the selected
+  test release; missing, corrupt, legacy, or mismatched metadata fails promotion
+  before an existing stable release is deleted
+- Carries that manifest forward unchanged and renders the same **Component
+  Versions** table, with separate Windows/macOS versions and a named baseline;
+  Linux packages use distribution-provided libraries
+- Deletes only the exact test pre-release that was promoted
+- Comments on PR with release information
+
+### 4. Weekly Dependency Build (`.github/workflows/weekly-dependency-build.yml`)
+
+**Triggers:** Weekly schedule (Mondays 06:00 UTC) and manual `workflow_dispatch`
+
+**Actions:**
+- Skips dependency-only builds until a published stable release exists for the
+  version on `main`, even when `force_build` is set. Promotion needs the
+  same-version stable release's Linux packages.
+- Checks PyPI for newer versions of key runtime dependencies (`PyQt6`,
+  `PyQt6-Qt6`, `boto3`, `botocore`, `awscrt`) and the build **Python** version via
+  [`check_dependency_versions.py`](scripts/check_dependency_versions.py).
+- Builds (Windows + macOS, off `main`) **only when at least one of those
+  versions changed** — this applies to scheduled *and* manual runs. RPM/DEB
+  builds are skipped for these dependency-only builds. After a stable release
+  exists, a manual run can bypass the version-change check with `force_build`.
+- Passes the checked source SHA and exact baseline release tag to the reusable
+  build workflow; its pre-release uses the same build-captured manifest and
+  **Component Versions** table as an ordinary build. It is marked dependency-only
+  so promotion can carry forward the complete Linux set from the same version.
+- On dependency check or build failure, opens or comments on a
+  `weekly-build-failure` issue.
+
+> **Branch note:** GitHub always runs `schedule` triggers from the default
+> branch (`dev`), so the *workflow file* comes from `dev`. The check job resolves
+> **`main`** once and passes that exact SHA to every build job. Keep the workflows,
+> [`check_dependency_versions.py`](scripts/check_dependency_versions.py), and
+> [`release_versions.py`](scripts/release_versions.py) in sync between `dev` and
+> `main`, since a scheduled run pairs `dev`'s workflow with `main`'s scripts.
+
+**Remembering previous versions (build manifests):** `dep-versions.json` is a
+versioned release asset, not a PyPI scan or an Actions cache entry:
+
+- **Capture:** schema version `1` records the original `build_tag`, installed
+  component versions under `platforms.windows` / `platforms.macos`, and the
+  baseline's tag and platform versions. Each platform records its own Python,
+  `PyQt6`, `PyQt6-Qt6`, `boto3`, `botocore`, and `awscrt` versions.
+- **Baseline:** select the newest published, non-draft release by
+  `published_at`, including pre-releases and all API pages. Read only that
+  release's manifest and display its exact tag in the table. Never skip back
+  to an older release just because it has metadata.
+- **Unavailable metadata:** if that release lacks a manifest, contains corrupt
+  metadata, omits a required component such as CRT, or carries the old flat PyPI snapshot, show `N/A` for previous
+  values and trigger a rebuild. No earlier release means an explicit empty
+  baseline. GitHub/API/download failures fail the job rather than masquerading
+  as missing versions.
+- **Publish/promote:** publish the manifest with its exact build's binaries,
+  then preserve it unchanged through promotion. There is no delayed upload to
+  whichever test release happens to be newest, and no post-build PyPI scan.
+
+PyPI is used only to decide whether a weekly rebuild is needed, comparing
+available versions against both platforms without modifying the baseline.
+Existing releases are not rewritten. A pre-fix test release must be rebuilt
+before it can be promoted under the new validation rules; the first new build
+may show `N/A` once, then subsequent releases have build-captured comparisons.
+
+### 5. Sync Branches After Merge (`.github/workflows/sync-branches.yml`)
+
+After a same-repository `dev` -> `test` merge, merges `test` back into `dev`.
+After `test` -> `main`, merges `main` into `test`, then `test` into `dev`.
+The repository's `GITHUB_TOKEN` handles these pushes by default. If rules block
+that token from pushing, configure a repository-scoped GitHub App as described
+below.
+
+## Setting up GitHub for this repository
+
+1. Verify `git remote get-url origin` is the destination repository, then push
+   only the three branches. No tags or release assets are needed to start.
+
+   ```bash
+   git push --set-upstream origin dev
+   git push --set-upstream origin test main
+   ```
+
+1. In **Settings > General**, set the default branch to `dev`. Keep
+   **Automatically delete head branches** turned off so merging release PRs
+   does not delete `dev` or `test`. Enable Issues and create the
+   `weekly-build-failure` label for build notifications.
+
+1. In **Settings > Actions > General**, enable Actions and allow the
+   `actions/*` and `dorny/paths-filter` actions used here. Make sure the account
+   has access and minutes for GitHub-hosted Linux, Windows, and macOS runners.
+   Leave the default workflow token permissions read-only; individual jobs
+   request the permissions they need. Do not grant write tokens or secrets to
+   fork PRs.
+
+1. Set the [branch rules](#branch-protection-recommendations) the account
+   supports. Leave `dev` writable by `GITHUB_TOKEN` for the version-bump job;
+   it skips the initial push that creates `dev`. If enforcing rules that block
+   the built-in token from back-merging into `test`, set up the App below.
+
+1. Run **Build Packages** on `dev` with `platforms: all` to check the runners
+   without creating a tag or release. For the first release, take a change that
+   affects the source through `dev` -> `test`, verify the full test pre-release,
+   then merge `test` -> `main`. Weekly dependency-only builds start once that
+   version has a stable release. No AWS credentials are needed for CI.
+
+### Optional GitHub App for protected branch sync
+
+1. Under the owning account's **Settings > Developer settings > GitHub Apps**,
+   create a private GitHub App. Turn off its webhook and grant repository
+   **Contents: Read and write**. Install it on this repository only.
+1. Under repository **Settings > Secrets and variables > Actions**, set
+   `SYNC_APP_CLIENT_ID` as a repository **variable** using the App's Client ID,
+   and `SYNC_APP_PRIVATE_KEY` as a repository **secret** using the complete
+   newly generated PEM. If no App is needed, leave both unset.
+1. Give the App an **Always allow** bypass on the `test` branch ruleset. Use
+   this bypass only where the sync needs to push directly; it does not push
+   to `main`.
+
+## Branch Protection Recommendations
+
+Configure branch protection rules in GitHub:
+
+### For `test` branch:
+- Require pull requests, with reviews if another reviewer is available.
+- Require the `enforce` and `validate` checks from **Validate Pull Request**.
+- Allow back-merges, which can require merge commits. If blocking direct pushes,
+  grant the repository sync App the bypass above.
+
+### For `main` branch:
+- Require pull requests, with reviews if another reviewer is available.
+- Require the `enforce` check from **Validate Pull Request** and require branches
+  to be up to date before merging.
+- Prevent direct pushes; the sync App does not need a bypass here.
+
+## Troubleshooting
+
+### Version mismatch between files
+
+```bash
+# Sync version from __version__.py (source of truth) to spec
+python3 .github/scripts/sync_version.py
+```
+
+### Build fails in CI
+
+Check the Actions tab for detailed logs. Common issues:
+- Missing dependencies in spec file
+- Python syntax errors
+- Spec file syntax errors
+
+### Artifacts not found during promotion
+
+Artifacts are retained for 90 days. If promoting after this period:
+1. Create a new PR from `dev` to `test` to rebuild
+2. Wait for build to complete
+3. Then create PR from `test` to `main`
+
+## FAQ
+
+**Q: Why build on merge to `test` instead of `main`?**
+A: This allows testing the actual RPM packages before releasing them to production. The packages are then promoted (not rebuilt) to ensure what was tested is exactly what gets released.
+
+**Q: Why not rebuild on `main`?**
+A: Rebuilding could introduce subtle differences. By promoting the exact same artifacts, we ensure consistency between test and production.
+
+**Q: Can I build for just one distro?**
+A: Yes, modify the workflow matrices or use the local build helper for your specific Fedora system.
+
+**Q: How do I handle hotfixes?**
+A: Create a hotfix branch from `main`, make changes, bump version, and follow the same PR workflow: hotfix → test → main.
+
+**Q: Where can users download releases?**
+A: Navigate to the [Releases page](https://github.com/NyxAidios/AWS-Connect/releases)
+on GitHub. Each release includes RPMs, DEBs, and the Windows executable for
+supported versions.

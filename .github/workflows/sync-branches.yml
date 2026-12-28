@@ -1,0 +1,81 @@
+name: Sync Branches After Merge
+
+# After a PR is merged, advance the merge base of downstream branches so that
+# the next PR only shows new commits (no "ghost" old commits in the diff).
+#
+#   dev -> test merged  =>  merge test back into dev
+#   test -> main merged =>  merge main into test, then test into dev
+#
+# Uses GITHUB_TOKEN unless a repository GitHub App is configured for ruleset
+# bypass. See CICD.md for the setup and permissions.
+
+on:
+  pull_request:
+    branches:
+      - test
+      - main
+    types: [closed]
+
+permissions:
+  contents: write
+
+jobs:
+  sync-branches:
+    name: Back-merge release branches
+    if: >
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.base_ref == 'test' && github.head_ref == 'dev') ||
+       (github.base_ref == 'main' && github.head_ref == 'test'))
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check sync credentials
+        env:
+          SYNC_APP_CLIENT_ID: ${{ vars.SYNC_APP_CLIENT_ID }}
+          SYNC_APP_PRIVATE_KEY: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$SYNC_APP_CLIENT_ID" && -z "$SYNC_APP_PRIVATE_KEY" ]]; then
+            echo "Using GITHUB_TOKEN. Configure a repository GitHub App if rulesets block these pushes."
+          elif [[ -z "$SYNC_APP_CLIENT_ID" || -z "$SYNC_APP_PRIVATE_KEY" ]]; then
+            echo "::error::Configure both the SYNC_APP_CLIENT_ID variable and the SYNC_APP_PRIVATE_KEY secret, or neither."
+            exit 1
+          fi
+
+      - name: Generate repository app token
+        id: app-token
+        if: vars.SYNC_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Checkout the source branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token || github.token }}
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Back-merge into the source branch
+        env:
+          BASE_BRANCH: ${{ github.base_ref }}
+          SOURCE_BRANCH: ${{ github.head_ref }}
+        run: |
+          git fetch origin "refs/heads/$BASE_BRANCH"
+          git merge --no-edit FETCH_HEAD
+          git push origin "HEAD:refs/heads/$SOURCE_BRANCH"
+
+      - name: Merge updated test into dev
+        if: github.base_ref == 'main'
+        run: |
+          git fetch origin dev
+          git switch dev
+          git merge --no-edit test
+          git push origin dev
