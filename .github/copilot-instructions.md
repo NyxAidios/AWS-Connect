@@ -767,6 +767,8 @@ before using it. This is a global rule, not specific to terminal launching.
 
 See [CICD.md](CICD.md). Key rules:
 
+- Use `NyxAidios` for authenticated `gh` calls to this repository without
+  changing the global GitHub CLI account. Git's SSH identity is separate.
 - **Single source of truth for version:** [aws_connect/__version__.py](../aws_connect/__version__.py),
   synced to [aws-connect.spec](../aws-connect.spec) and [setup.py](../setup.py) by
   `.github/scripts/sync_version.py`.
@@ -798,6 +800,11 @@ See [CICD.md](CICD.md). Key rules:
 - Keep required check `validate` as a stable non-matrix gate over `enforce`,
   `filter`, and `validate-python`. Reject failed/cancelled/missing results; allow
   the skipped Python matrix only after a successful doc-only filter.
+- Keep the importable [test ruleset](rulesets/test.json) and
+  [main ruleset](rulesets/main.json) aligned with the required workflow checks.
+  Import `test` disabled and without bypass actors; select the sync App in
+  GitHub before enabling it. `main` has no bypass, and `dev` stays writable
+  for version bumps.
 - Build/promotion PR comments require `pull-requests: write`, not
   `issues: write`. Keep that grant in the weekly reusable-workflow caller too;
   retain its `issues: write` for failure notifications. Reusable workflows
