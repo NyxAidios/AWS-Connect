@@ -15,6 +15,7 @@ include .github/scripts/check_dependency_versions.py
 include .github/scripts/release_versions.py
 include .github/workflows/auto-bump-dev.yml
 include .github/workflows/build-packages.yml
+include .github/workflows/lint-workflows.yml
 include .github/workflows/promote-packages.yml
 include .github/workflows/validate-pr.yml
 include .github/workflows/weekly-dependency-build.yml

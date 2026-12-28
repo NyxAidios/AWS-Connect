@@ -111,7 +111,8 @@ For a new GitHub repository, follow the [repository setup steps](CICD.md#setting
 | Workflow | Trigger | Action |
 |----------|---------|--------|
 | **auto-bump-dev.yml** | Eligible push to `dev` | Increment patch or normalize a new release series to `.0` |
-| **validate-pr.yml** | PR to dev/test/main | Enforce branch flow; on PRs to `test`, check formatting, Python lint, tests & version |
+| **validate-pr.yml** | PR to dev/test/main | Enforce branch flow; on PRs to `dev` or `test`, review dependency changes and run Python checks for source changes |
+| **lint-workflows.yml** | Workflow changes in PRs to `dev` or `test` | Check workflow syntax and expressions with `actionlint` |
 | **build-packages.yml** | Merge `dev` to `test`, or manual dispatch on any branch | Publish test packages, or download-only branch builds |
 | **promote-packages.yml** | Merge `test` to `main`, or manual dispatch on `main` | Create release, attach packages |
 | **sync-branches.yml** | Merge `dev` to `test` or `test` to `main` | Merge release branch changes back downstream |

@@ -817,7 +817,14 @@ class BuildScriptTests(unittest.TestCase):
     def test_linux_ci_covers_python312_and315(self):
         manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
         validation = (ROOT / ".github/workflows/validate-pr.yml").read_text(encoding="utf-8")
-        for name in ("auto-bump-dev", "build-packages", "promote-packages", "validate-pr", "weekly-dependency-build"):
+        for name in (
+            "auto-bump-dev",
+            "build-packages",
+            "lint-workflows",
+            "promote-packages",
+            "validate-pr",
+            "weekly-dependency-build",
+        ):
             self.assertIn(f"include .github/workflows/{name}.yml", manifest)
             self.assertIn(f"- '.github/workflows/{name}.yml'", validation)
         self.assertIn("python-version: ['3.12', '3.15']", validation)
@@ -829,6 +836,16 @@ class BuildScriptTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 workflow = (ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
                 self.assertEqual(re.findall(r"python-version: '([^']+)'", workflow), ["3.15"] * count)
+
+    def test_pr_quality_checks_run_before_promotion_to_test(self):
+        validation = (ROOT / ".github/workflows/validate-pr.yml").read_text(encoding="utf-8")
+        jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  \S|\Z)", validation.split("\njobs:\n", 1)[1]))
+        for name in ("filter", "dependency-review"):
+            with self.subTest(job=name):
+                guard = re.search(r"(?m)^    if: \${{ (.+) }}$", jobs[name]).group(1)
+                self.assertCountEqual(guard.split(" || "), ["github.base_ref == 'dev'", "github.base_ref == 'test'"])
+        self.assertIn("warn-only: true", jobs["dependency-review"])
+        self.assertIn("needs: filter", jobs["validate-python"])
 
     def test_required_validate_check_aggregates_matrix_results(self):
         workflow = (ROOT / ".github/workflows/validate-pr.yml").read_text(encoding="utf-8")
@@ -916,7 +933,7 @@ class BuildScriptTests(unittest.TestCase):
         validation = (ROOT / ".github/workflows/validate-pr.yml").read_text(encoding="utf-8")
         entries = re.search(r"(?m)^            src:\n((?:              - .*\n)+)", validation)
         patterns = [ast.literal_eval(line.strip()[2:]) for line in entries.group(1).splitlines()]
-        for paths, expected in (*cases, (["aws-connect"], True)):
+        for paths, expected in (*cases, (["aws-connect"], True), ([".github/SECURITY.md"], False)):
             with self.subTest(workflow="validate-pr", paths=paths):
                 self.assertEqual(included(paths, patterns), expected)
 

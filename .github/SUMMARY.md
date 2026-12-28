@@ -43,10 +43,15 @@ for the complete release procedure.
 
 #### **validate-pr.yml** - Pre-merge validation
 - Triggers on: Any PR to `dev`, `test`, or `main`
+- Enforces branch flow and reports dependency changes on PRs to `dev` and `test`
+- Checks Python and publishes coverage for source changes on PRs to `dev` and `test`
 - Validates version consistency
 - Checks spec file syntax
 - Verifies Python syntax
 - Tests package imports
+
+#### **lint-workflows.yml** - Workflow lint
+- Checks workflow changes in PRs to `dev` or `test` with a checksum-verified `actionlint` release
 
 #### **build-packages.yml** - Package building
  - Triggers on: Merged PR from `dev` to `test`, manual dispatch on any branch, or the weekly reusable-workflow caller
@@ -164,6 +169,7 @@ aws-connect/
 │   ├── workflows/
 │   │   ├── auto-bump-dev.yml     # Increment patch on eligible dev pushes
 │   │   ├── validate-pr.yml       # Pre-merge validation
+│   │   ├── lint-workflows.yml    # Check workflow changes
 │   │   ├── build-packages.yml    # Test releases and manual branch artifacts
 │   │   └── promote-packages.yml  # Promote packages on main merge
 │   ├── CICD.md                   # Full CI/CD documentation
