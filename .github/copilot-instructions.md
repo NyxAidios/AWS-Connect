@@ -826,6 +826,10 @@ See [CICD.md](CICD.md). Key rules:
 - RPM artifacts include `RPMS/noarch/` and `SRPMS/` relative to the upload
   root. Test-release validation and upload must select the binary in
   `RPMS/noarch/` under each downloaded Fedora artifact, not its root.
+- Full releases publish the tested Fedora 44 SRPM. Copr rebuilds it for Fedora
+  44/45 x86_64 after same-repository release PR merges, with branch-scoped
+  credentials. Keep Copr optional and separate from GitHub release gates;
+  dependency-only releases carry the SRPM forward without rebuilding it.
 - Linux package support is limited to Fedora and Ubuntu. Keep the local
   container build helper's Fedora targets aligned with the CI matrix.
 - PyInstaller spec: [aws_connect/project/aws-connect.spec](../aws_connect/project/aws-connect.spec)

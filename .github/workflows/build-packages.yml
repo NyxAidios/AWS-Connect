@@ -703,6 +703,12 @@ jobs:
               body: `${emoji} macOS app bundle build ${status}\n\nVersion: ${version}`
             });
 
+  build-copr-test:
+    needs: build-rpm
+    if: github.event_name == 'pull_request' && vars.COPR_ENABLED == 'true'
+    permissions: {}
+    uses: ./.github/workflows/build-copr.yml
+
   create-test-release:
     needs: [prepare, build-rpm, build-deb, verify-ubuntu26-deb, build-windows, build-macos]
     if: >-
@@ -805,6 +811,7 @@ jobs:
             --manifest dep-versions.json --tag "$TAG" --notes release-notes.md
 
           RPM_FILES=()
+          SRPM_FILES=()
           DEB_FILES=()
           if [[ "$DEPENDENCY_ONLY" == 'true' ]]; then
             printf '\n<!-- aws-connect: dependency-only -->\n' >> release-notes.md
@@ -813,11 +820,14 @@ jobs:
               "./rpms/fedora44/RPMS/noarch/aws-connect-${VERSION}-${BUILD_NUMBER}.fc44.noarch.rpm"
               "./rpms/fedora45/RPMS/noarch/aws-connect-${VERSION}-${BUILD_NUMBER}.fc45.noarch.rpm"
             )
+            SRPM_FILES=(
+              "./rpms/fedora44/SRPMS/aws-connect-${VERSION}-${BUILD_NUMBER}.fc44.src.rpm"
+            )
             DEB_FILES=(
               "./debs/ubuntu2404/aws-connect_${VERSION}-${BUILD_NUMBER}ubuntu2404_all.deb"
               "./debs/ubuntu26/aws-connect_${VERSION}-${BUILD_NUMBER}ubuntu26_all.deb"
             )
-            for package in "${RPM_FILES[@]}" "${DEB_FILES[@]}"; do
+            for package in "${RPM_FILES[@]}" "${SRPM_FILES[@]}" "${DEB_FILES[@]}"; do
               if [[ ! -s "$package" ]]; then
                 echo "::error::Missing or empty Linux package: $package"
                 exit 1
@@ -827,16 +837,15 @@ jobs:
           mapfile -t EXE_FILES < <(find ./windows -name "*.exe" -type f)
           mapfile -t MAC_FILES < <(find ./macos -name "*-macos.app.zip" -type f)
 
-          # Create release with noarch RPM files only
           gh release create "${TAG}" \
             --target "${{ needs.prepare.outputs.source_sha }}" \
             --title "Test Release ${VERSION} Build ${BUILD_NUMBER}" \
             --notes-file release-notes.md \
             --prerelease \
-            "${RPM_FILES[@]}" "${DEB_FILES[@]}" "${EXE_FILES[@]}" "${MAC_FILES[@]}" dep-versions.json
+            "${RPM_FILES[@]}" "${SRPM_FILES[@]}" "${DEB_FILES[@]}" "${EXE_FILES[@]}" "${MAC_FILES[@]}" dep-versions.json
 
           echo "Release URL: $(gh release view ${TAG} --json url -q .url)"
-          echo "release_url=$(gh release view ${TAG} --json url -q .url)" >> $GITHUB_OUTPUT
+          echo "release_url=$(gh release view ${TAG} --json url -q .url)" >> "$GITHUB_OUTPUT"
         id: create_release
 
       - name: Tag build number

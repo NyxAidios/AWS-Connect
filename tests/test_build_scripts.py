@@ -111,15 +111,17 @@ class BuildScriptTests(unittest.TestCase):
             "github.event.pull_request.head.repo.full_name": "",
             "inputs.scheduled": False,
             "inputs.platforms": "windows-macos",
+            "vars.COPR_ENABLED": "true",
             **{f"needs.{name}.result": "success" for name in jobs},
         }
 
         def enabled(name, values):
             condition = conditions[name].replace("always()", "True")
-            condition = re.sub(r"\btrue\b", "True", condition)
-            condition = re.sub(r"\bfalse\b", "False", condition)
             condition = re.sub(
-                r"\b(?:github|inputs|needs)\.[\w.-]+", lambda match: repr(values[match.group()]), condition
+                r"(?<!['\"])\b(true|false)\b(?!['\"])", lambda match: match.group().capitalize(), condition
+            )
+            condition = re.sub(
+                r"\b(?:github|inputs|needs|vars)\.[\w.-]+", lambda match: repr(values[match.group()]), condition
             )
             return eval(condition.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})
 
@@ -161,7 +163,8 @@ class BuildScriptTests(unittest.TestCase):
             with self.subTest(event=event, scheduled=scheduled):
                 expected = {"prepare", "build-windows", "build-macos", "create-test-release"}
                 if not scheduled:
-                    expected.update({"build-rpm", "build-deb", "verify-ubuntu26-deb"})
+                    expected.update({"build-rpm", "build-deb", "verify-ubuntu26-deb", "build-copr-test"})
+                    self.assertFalse(enabled("build-copr-test", {**values, "vars.COPR_ENABLED": ""}))
                 self.assertEqual({name for name in jobs if enabled(name, values)}, expected)
                 required = (
                     ("prepare", "build-windows", "build-macos")
@@ -819,6 +822,7 @@ class BuildScriptTests(unittest.TestCase):
         validation = (ROOT / ".github/workflows/validate-pr.yml").read_text(encoding="utf-8")
         for name in (
             "auto-bump-dev",
+            "build-copr",
             "build-packages",
             "lint-workflows",
             "promote-packages",
@@ -1082,6 +1086,7 @@ class BuildScriptTests(unittest.TestCase):
         program.write_text(script, encoding="utf-8")
         version, test_tag, stable_tag = "1.2.3", "v1.2.3-test.5", "v1.2.3"
         rpm44 = "aws-connect-1.2.3-5.fc44.noarch.rpm"
+        srpm44 = "aws-connect-1.2.3-5.fc44.src.rpm"
         rpm45 = "aws-connect-1.2.3-5.fc45.noarch.rpm"
         ubuntu24 = "aws-connect_1.2.3-5ubuntu2404_all.deb"
         ubuntu26 = "aws-connect_1.2.3-5ubuntu26_all.deb"
@@ -1090,11 +1095,12 @@ class BuildScriptTests(unittest.TestCase):
         build = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
         self.assertIn(f"printf '\\n{marker}\\n' >> release-notes.md", build)
 
-        def promote(downloaded, *, dependency_only=False, test_assets=(), draft=False, fail_download=False):
+        def promote(downloaded, *, dependency_only=False, test_assets=(), sources=(), draft=False, fail_download=False):
             body = f"Test release\n\n{marker}\n" if dependency_only else None
+            selected = test_assets if dependency_only else (*test_assets, *sources)
             metadata = {
-                test_tag: {"body": body, "assets": [{"name": name} for name in test_assets]},
-                stable_tag: {"isDraft": draft, "isPrerelease": False},
+                test_tag: {"body": body, "assets": [{"name": name} for name in selected]},
+                stable_tag: {"isDraft": draft, "isPrerelease": False, "assets": [{"name": name} for name in sources]},
             }
             source = stable_tag if dependency_only else test_tag
 
@@ -1105,6 +1111,8 @@ class BuildScriptTests(unittest.TestCase):
                 return json.dumps(metadata[command[3]])
 
             with tempfile.TemporaryDirectory(dir=self.root) as directory:
+                root = Path(directory)
+                outputs = root / "github-output"
 
                 def download(command, *, check):
                     self.assertTrue(check)
@@ -1112,19 +1120,29 @@ class BuildScriptTests(unittest.TestCase):
                     patterns = command[7::2]
                     for name, contents in downloaded.items():
                         if any(fnmatchcase(name, pattern) for pattern in patterns):
-                            (Path(directory) / name).write_bytes(contents)
+                            (root / name).write_bytes(contents)
                     if fail_download:
                         raise subprocess.CalledProcessError(1, command)
 
                 with (
+                    patch.dict("os.environ", {"GITHUB_OUTPUT": str(outputs)}),
                     patch.object(sys, "argv", [str(program), version, test_tag, directory]),
                     patch("subprocess.check_output", side_effect=view),
                     patch("subprocess.run", side_effect=download),
                 ):
                     runpy.run_path(str(program), run_name="__main__")
+                return tuple(path.name for path in root.glob("*.src.rpm")), (
+                    outputs.read_text(encoding="utf-8") if outputs.exists() else ""
+                )
 
-        promote(complete)
-        promote(complete, dependency_only=True)
+        self.assertEqual(promote(complete), ((), ""))
+        with_source = {**complete, srpm44: b"source"}
+        self.assertEqual(promote(with_source, sources=(srpm44,)), ((srpm44,), f"copr_source={srpm44}\n"))
+        self.assertEqual(promote(with_source, sources=(srpm44,), dependency_only=True), ((srpm44,), ""))
+        with self.assertRaisesRegex(SystemExit, "expected a single source RPM matching"):
+            promote(with_source, sources=(srpm44, srpm44.replace("-5.", "-4.")))
+        with self.assertRaisesRegex(SystemExit, "missing or empty source RPM"):
+            promote({**complete, srpm44: b""}, sources=(srpm44,))
         for missing in (rpm45, ubuntu26):
             for dependency_only in (False, True):
                 with self.subTest(missing=missing, dependency_only=dependency_only):
