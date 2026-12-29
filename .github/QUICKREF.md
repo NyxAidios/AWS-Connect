@@ -115,6 +115,7 @@ For a new GitHub repository, follow the [repository setup steps](CICD.md#setting
 | **lint-workflows.yml** | Workflow changes in PRs to `dev` or `test` | Check workflow syntax and expressions with `actionlint` |
 | **build-packages.yml** | Merge `dev` to `test`, or manual dispatch on any branch | Publish test packages, or download-only branch builds |
 | **promote-packages.yml** | Merge `test` to `main`, or manual dispatch on `main` | Create release, attach packages |
+| **build-copr.yml** | Called after qualifying merges to `test` or `main` | Rebuild the tested Fedora SRPM in the matching [Copr channel](CICD.md#publishing-fedora-packages-with-copr) |
 | **sync-branches.yml** | Merge `dev` to `test` or `test` to `main` | Merge release branch changes back downstream |
 | **weekly-dependency-build.yml** | Schedule or manual dispatch | Check dependencies and build Windows/macOS when a same-version stable release exists |
 

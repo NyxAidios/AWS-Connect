@@ -8,6 +8,7 @@ Install AWS Connect and the tools needed to connect to your AWS resources.
 
 - [Prerequisites](#prerequisites)
 - [Pre-built Packages](#pre-built-packages)
+- [Fedora Copr Repositories](#fedora-copr-repositories)
 - [Source Installation](#source-installation)
 - [Next Steps](#next-steps)
 - [Installation Troubleshooting](#installation-troubleshooting)
@@ -72,6 +73,24 @@ On Windows and macOS, launch the executable or app bundle.
 If an existing taskbar or Dock shortcut still points to an older build, pin the
 new executable or bundle again. The app identifier changed, but settings and AWS
 profiles stay in the same locations.
+
+## Fedora Copr Repositories
+
+On Fedora 44 or 45 (x86_64), install from the
+[stable Copr repository](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect/)
+once a build is available. If `dnf copr` is not available, install `dnf5-plugins`
+first.
+
+```bash
+sudo dnf copr enable nyxaidios/AWS-Connect
+sudo dnf install aws-connect
+```
+
+For pre-release testing, use the
+[test Copr repository](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect-test/)
+instead: replace `nyxaidios/AWS-Connect` with `nyxaidios/AWS-Connect-test` in the
+enable command. Keep only one channel enabled; DNF may otherwise install the
+newer test package instead of the stable one.
 
 ## Source Installation
 

@@ -14,6 +14,7 @@ include .github/scripts/inject_build_number.py
 include .github/scripts/check_dependency_versions.py
 include .github/scripts/release_versions.py
 include .github/workflows/auto-bump-dev.yml
+include .github/workflows/build-copr.yml
 include .github/workflows/build-packages.yml
 include .github/workflows/lint-workflows.yml
 include .github/workflows/promote-packages.yml
