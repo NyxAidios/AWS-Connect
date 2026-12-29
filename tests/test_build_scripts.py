@@ -105,6 +105,7 @@ class BuildScriptTests(unittest.TestCase):
         context = {
             "github.event_name": "workflow_dispatch",
             "github.ref": "refs/heads/dev",
+            "github.repository": "NyxAidios/AWS-Connect",
             "inputs.scheduled": False,
             "inputs.platforms": "windows-macos",
             "needs.prepare.outputs.pr-number": "",
@@ -199,6 +200,19 @@ class BuildScriptTests(unittest.TestCase):
             with self.subTest(pr=number, result=result):
                 self.assertFalse(enabled("prepare", values))
                 self.assertFalse(enabled("build-copr-test", values))
+
+    def test_copr_credentials_are_read_by_the_protected_job_not_a_reusable_workflow(self):
+        for workflow, channel in (("build-packages", "test"), ("promote-packages", "stable")):
+            with self.subTest(channel=channel):
+                text = (ROOT / f".github/workflows/{workflow}.yml").read_text(encoding="utf-8")
+                job = re.search(rf"(?ms)^  build-copr-{channel}:\n.*?(?=^  \S|\Z)", text).group()
+                setup, publish = job.split("- name: Build and publish in Copr", 1)
+                self.assertIn(f"\n    environment: copr-{channel}\n", setup)
+                self.assertIn("\n    steps:\n", setup)
+                self.assertNotIn("\n    uses:", setup)
+                self.assertNotIn("secrets.COPR_CONFIG", setup)
+                self.assertIn("COPR_CONFIG: ${{ secrets.COPR_CONFIG }}", publish)
+                self.assertIn("bash .github/scripts/build-copr.sh", publish)
 
     def test_branch_builds_skip_release_metadata_and_keep_downloadable_artifacts(self):
         workflow = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
@@ -824,7 +838,6 @@ class BuildScriptTests(unittest.TestCase):
         validation = (ROOT / ".github/workflows/validate-pr.yml").read_text(encoding="utf-8")
         for name in (
             "auto-bump-dev",
-            "build-copr",
             "build-packages",
             "lint-workflows",
             "promote-packages",
@@ -1299,7 +1312,7 @@ class BuildScriptTests(unittest.TestCase):
             artifact = job.split(f"- name: Upload {'Windows' if platform == 'windows' else 'macOS'} artifact", 1)[1]
             self.assertIn(f"component-versions-{platform}.json", artifact)
             self.assertIn("if-no-files-found: error", artifact)
-        self.assertEqual(build.count("ref: ${{ needs.prepare.outputs.source_sha }}"), 6)
+        self.assertEqual(build.count("ref: ${{ needs.prepare.outputs.source_sha }}"), 7)
         self.assertIn('--baseline-tag "$BASELINE_TAG"', build)
         self.assertIn("name: release-baseline", build)
         release = build.split("- name: Create Test Release and Upload RPMs", 1)[1]

@@ -104,6 +104,7 @@ responsibilities to a dedicated module instead.
 | [aws_connect/project/hooks/hook-PyQt6.QtGui.py](../aws_connect/project/hooks/hook-PyQt6.QtGui.py) | Freeze-time Qt platform/image plugin selection before native dependency discovery. |
 | [.github/scripts/release_versions.py](scripts/release_versions.py) | Capture installed frozen-build components, validate per-platform release manifests, and render shared release tables. |
 | [.github/scripts/check_dependency_versions.py](scripts/check_dependency_versions.py) | Restore a named published-release baseline and compare available dependencies without changing recorded build versions. |
+| [.github/scripts/build-copr.sh](scripts/build-copr.sh) | Select the tested Fedora source RPM and submit it to the matching Copr channel from a protected job. |
 
 ## Core conventions
 
@@ -838,6 +839,8 @@ See [CICD.md](CICD.md). Key rules:
   44/45 x86_64 after same-repository release PR merges, with branch-scoped
   credentials. Keep Copr optional and separate from GitHub release gates;
   dependency-only releases carry the SRPM forward without rebuilding it.
+  Declare the Copr environments on the jobs that read `COPR_CONFIG`; share the
+  shell script rather than inheriting repository secrets in a reusable workflow.
 - Linux package support is limited to Fedora and Ubuntu. Keep the local
   container build helper's Fedora targets aligned with the CI matrix.
 - PyInstaller spec: [aws_connect/project/aws-connect.spec](../aws_connect/project/aws-connect.spec)

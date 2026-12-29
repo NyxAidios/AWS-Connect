@@ -720,11 +720,37 @@ jobs:
 
   build-copr-test:
     needs: [prepare, build-rpm]
-    if: github.event_name == 'push' && vars.COPR_ENABLED == 'true' && needs.prepare.outputs.pr-number != ''
-    permissions: {}
-    uses: ./.github/workflows/build-copr.yml
-    with:
-      release-pr: ${{ needs.prepare.outputs.pr-number }}
+    if: >-
+      github.repository == 'NyxAidios/AWS-Connect' &&
+      github.event_name == 'push' &&
+      vars.COPR_ENABLED == 'true' &&
+      needs.prepare.outputs.pr-number != ''
+    environment: copr-test
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the Copr build script
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Download tested Fedora RPM artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: rpm-fedora44
+          path: copr-rpms
+
+      - name: Install Copr CLI
+        run: dnf install -y --setopt=install_weak_deps=False copr-cli
+
+      - name: Build and publish in Copr
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+        run: bash .github/scripts/build-copr.sh
 
   create-test-release:
     needs: [prepare, build-rpm, build-deb, verify-ubuntu26-deb, build-windows, build-macos]

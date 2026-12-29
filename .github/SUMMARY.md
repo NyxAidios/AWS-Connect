@@ -74,7 +74,7 @@ for the complete release procedure.
  - Attaches all RPM, DEB, Windows EXE, and macOS app zip packages to release
  - Comments on PR with release link
 
-#### **build-copr.yml** - Fedora Copr repositories
+#### **Copr jobs** in the package build and promotion workflows
 - Optionally rebuilds the tested Fedora source RPM in the [test or stable Copr channel](CICD.md#publishing-fedora-packages-with-copr)
 - Runs after a qualifying release PR merge, without changing GitHub release gates
 
@@ -168,13 +168,13 @@ Bash script for local development:
 aws-connect/
 ├── .github/
 │   ├── scripts/
+│   │   ├── build-copr.sh         # Submit the tested Fedora SRPM to Copr
 │   │   ├── build-helper.sh       # Local build helper
 │   │   └── sync_version.py       # Version sync script
 │   ├── workflows/
 │   │   ├── auto-bump-dev.yml     # Increment patch on eligible dev pushes
 │   │   ├── validate-pr.yml       # Pre-merge validation
 │   │   ├── lint-workflows.yml    # Check workflow changes
-│   │   ├── build-copr.yml        # Publish Fedora RPMs to Copr
 │   │   ├── build-packages.yml    # Test releases and manual branch artifacts
 │   │   └── promote-packages.yml  # Promote packages on main merge
 │   ├── CICD.md                   # Full CI/CD documentation
