@@ -1,5 +1,5 @@
 Name:      aws-connect
-Version:   0.4.51
+Version:   0.4.52
 Release:   1%{?dist}
 Summary:   AWS Connect
 License:   AGPL-3.0-only
@@ -70,5 +70,5 @@ mkdir -p "%{_topdir}/test-results"
 %{_datadir}/icons/hicolor/scalable/apps/aws-connect.svg
 
 %changelog
-* Tue Dec 29 2026 AWS Connect <41898282+github-actions[bot]@users.noreply.github.com> - 0.4.51-1
+* Tue Dec 29 2026 AWS Connect <41898282+github-actions[bot]@users.noreply.github.com> - 0.4.52-1
 - See https://github.com/NyxAidios/AWS-Connect/releases for release notes.
