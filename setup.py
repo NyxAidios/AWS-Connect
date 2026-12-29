@@ -5,7 +5,7 @@ from setuptools import find_packages, setup
 from setuptools.command.build_py import build_py
 
 ROOT = Path(__file__).resolve().parent
-DOCUMENTS = ("README.md", "INSTALLATION.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md")
+DOCUMENTS = ("README.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md")
 
 
 class BuildPyWithDocs(build_py):
@@ -51,7 +51,7 @@ packages = find_packages()
 
 setup(
     name="aws-connect",
-    version="0.4.45",
+    version="0.4.54",
     description="AWS Connect GUI app",
     license="AGPL-3.0-only",
     license_files=["LICENSE.md"],
@@ -71,7 +71,7 @@ setup(
         "botocore",
     ],
     extras_require={
-        "dev": ["black>=26.5.1,<27", "ruff==0.17.4"],
+        "dev": ["black>=26.5.1,<27", "ruff==0.17.8"],
         "login": ["boto3[crt]>=1.41.0"],
         "test": ["pytest>=7", "pytest-cov>=4", "setuptools>=64.0"],
     },

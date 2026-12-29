@@ -2,17 +2,15 @@ name: Promote and Release Packages
 
 on:
   workflow_dispatch:
-  pull_request:
+  push:
     branches:
       - main
-    types: [closed]
     paths:
       - '**'
       - '!.github/**'
       - '!.gitignore'
       - '!.git/**'
       - 'README.md'
-      - 'INSTALLATION.md'
       - 'CONFIGURATION.md'
       - 'AWS_PERMISSIONS.md'
       - 'LICENSE.md'
@@ -22,159 +20,91 @@ permissions:
   pull-requests: write
 
 jobs:
+  release-merge:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/verify-release-merge.yml
+
   promote-packages:
+    needs: release-merge
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.pull_request.merged == true &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.head.ref == 'test')
+      !cancelled() &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (needs.release-merge.result == 'success' && needs.release-merge.outputs.pr-number != ''))
     runs-on: ubuntu-latest
+    concurrency: stable-desktop-release
+    outputs:
+      copr_source_sha: ${{ steps.promote.outputs.copr_source_sha }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      - name: Get version info
-        id: get_version
-        run: |
-          VERSION=$(grep '^Version:' aws-connect.spec | awk '{print $2}')
-          RELEASE=$(grep '^Release:' aws-connect.spec | awk '{print $2}' | cut -d'%' -f1)
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
-          echo "release=${RELEASE}" >> $GITHUB_OUTPUT
-          echo "Promoting version: ${VERSION}-${RELEASE}"
-
-      - name: Download packages from test pre-release
-        id: download
+      - name: Promote available desktop packages
+        id: promote
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -o pipefail
-          VERSION="${{ steps.get_version.outputs.version }}"
-
-          # Find the latest test release tag for this version
-          TEST_TAG=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-            | jq -r --arg prefix "v${VERSION}-test." \
-              '[.[][] | select(.prerelease and (.draft | not)) | select(.tag_name | startswith($prefix))] | max_by(.published_at).tag_name // empty')
-          if [ -z "$TEST_TAG" ]; then
-            echo "No test pre-release found for version ${VERSION}"
-            exit 1
-          fi
-          echo "test_tag=${TEST_TAG}" >> "$GITHUB_OUTPUT"
-
-          mkdir ./packages
-
-          # Always download Win/Mac from the test pre-release
-          echo "Downloading Win/Mac packages from test release: ${TEST_TAG}"
-          gh release download "${TEST_TAG}" --pattern "*.exe" --dir ./packages
-          gh release download "${TEST_TAG}" --pattern "*-macos.app.zip" --dir ./packages
-
-          gh release download "${TEST_TAG}" --pattern "dep-versions.json" --dir ./packages
-
-          python3 - "$VERSION" "$TEST_TAG" ./packages <<'PY'
-          import json
-          import subprocess
-          import sys
-          from pathlib import Path
-
-          def release_metadata(tag, fields):
-              output = subprocess.check_output(["gh", "release", "view", tag, "--json", fields], encoding="utf-8")
-              try:
-                  return json.loads(output)
-              except json.JSONDecodeError as error:
-                  raise SystemExit(f"Cannot read release metadata for {tag}: {error}") from error
-
-          version, test_tag, destination = sys.argv[1:]
-          test_release = release_metadata(test_tag, "body,assets")
-          linux_tag = test_tag
-          if "<!-- aws-connect: dependency-only -->" in (test_release["body"] or "").splitlines():
-              if any(asset["name"].endswith((".rpm", ".deb")) for asset in test_release["assets"]):
-                  raise SystemExit(f"Dependency-only test release {test_tag} unexpectedly contains Linux packages")
-              linux_tag = f"v{version}"
-              stable = release_metadata(linux_tag, "isDraft,isPrerelease")
-              if stable["isDraft"] or stable["isPrerelease"]:
-                  raise SystemExit(f"Cannot carry forward Linux packages from an unpublished or test release: {linux_tag}")
-              print(f"Carrying forward Linux packages from stable release: {linux_tag}", flush=True)
-
-          patterns = (
-              f"aws-connect-{version}-*.fc44.noarch.rpm",
-              f"aws-connect-{version}-*.fc45.noarch.rpm",
-              f"aws-connect_{version}-*ubuntu2404_all.deb",
-              f"aws-connect_{version}-*ubuntu26_all.deb",
-          )
-          command = ["gh", "release", "download", linux_tag, "--dir", destination]
-          for pattern in patterns:
-              command.extend(("--pattern", pattern))
-          subprocess.run(command, check=True)
-
-          invalid = []
-          for pattern in patterns:
-              matches = list(Path(destination).glob(pattern))
-              if len(matches) != 1 or not matches[0].is_file() or not matches[0].stat().st_size:
-                  invalid.append(pattern)
-          if invalid:
-              raise SystemExit(f"{linux_tag}: expected exactly one nonempty Linux package per target; check {', '.join(invalid)}")
-          PY
-
-          echo "Downloaded packages:"
-          find ./packages -type f -exec ls -lh {} \;
-
-      - name: Create stable release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TEST_TAG: ${{ steps.download.outputs.test_tag }}
-        run: |
-          VERSION="${{ steps.get_version.outputs.version }}"
-          RELEASE="${{ steps.get_version.outputs.release }}"
-          TAG="v${VERSION}"
-
-            # Create release notes
-            sed -e "s/{{VERSION}}/${VERSION}/g" \
-              -e "s|{{REPO}}|${GITHUB_REPOSITORY}|g" \
-              .github/release-notes/production.md > release-notes.md
-
-          # Find RPM and DEB files into arrays
-          mapfile -t RPM_FILES < <(find ./packages -name "*.noarch.rpm" -type f)
-          mapfile -t DEB_FILES < <(find ./packages -name "*.deb" -type f)
-          mapfile -t EXE_FILES < <(find ./packages -name "*.exe" -type f)
-          mapfile -t MAC_FILES < <(find ./packages -name "*-macos.app.zip" -type f)
-          python3 .github/scripts/release_versions.py render \
-            --manifest ./packages/dep-versions.json --tag "$TEST_TAG" --notes release-notes.md
-
-          # Delete existing stable release if present (rebuild scenario)
-          if gh release view "${TAG}" &>/dev/null; then
-            echo "Deleting existing release: ${TAG}"
-            gh release delete "${TAG}" --yes --cleanup-tag
-          fi
-
-          # Create stable release (NOT a pre-release)
-          gh release create "${TAG}" \
-            --target "$GITHUB_SHA" \
-            --title "Release ${VERSION}" \
-            --notes-file release-notes.md \
-            --latest \
-            "${RPM_FILES[@]}" "${DEB_FILES[@]}" "${EXE_FILES[@]}" "${MAC_FILES[@]}" ./packages/dep-versions.json
-
-          echo "Release URL: $(gh release view ${TAG} --json url -q .url)"
-        id: create_release
-
-      - name: Delete test pre-release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TEST_TAG: ${{ steps.download.outputs.test_tag }}
-        run: gh release delete "$TEST_TAG" --yes --cleanup-tag
+          VERSION=$(awk '/^Version:/ {print $2}' aws-connect.spec)
+          python3 .github/scripts/promote_desktop.py --version "$VERSION"
 
       - name: Comment on PR with release info
-        if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
+        if: needs.release-merge.outputs.pr-number != '' && steps.promote.outputs.url != ''
         continue-on-error: true
         uses: actions/github-script@v9
+        env:
+          RELEASE_PR: ${{ needs.release-merge.outputs.pr-number }}
+          RELEASE_URL: ${{ steps.promote.outputs.url }}
         with:
           script: |
-            const version = '${{ steps.get_version.outputs.version }}';
-            const tag = `v${version}`;
-
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
+            await github.rest.issues.createComment({
+              issue_number: Number(process.env.RELEASE_PR),
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: `✅ Production Release ${version} has been published!\n\n[View Release](https://github.com/${context.repo.owner}/${context.repo.repo}/releases/tag/${tag})\n\nThis release includes RPMs, DEBs, and desktop executables from the test pre-release.`
+              body: `Published the tested desktop packages that were ready. [View the production release](${process.env.RELEASE_URL}).`
             });
+
+  build-copr-stable:
+    needs: [release-merge, promote-packages]
+    if: >-
+      github.repository == 'NyxAidios/AWS-Connect' &&
+      github.event_name == 'push' &&
+      vars.COPR_ENABLED == 'true' &&
+      needs.release-merge.outputs.pr-number != '' &&
+      needs.promote-packages.outputs.copr_source_sha != ''
+    environment: copr-stable
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the Copr build script
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.promote-packages.outputs.copr_source_sha }}
+          persist-credentials: false
+
+      - name: Check for the Copr source recipe
+        id: recipe
+        run: |
+          if [ -f .copr/Makefile ]; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::This older test release predates the Copr source recipe."
+          fi
+
+      - name: Install Copr CLI
+        if: steps.recipe.outputs.available == 'true'
+        run: dnf install -y --setopt=install_weak_deps=False copr-cli
+
+      - name: Build and publish in Copr
+        if: steps.recipe.outputs.available == 'true'
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+          COPR_SOURCE_SHA: ${{ needs.promote-packages.outputs.copr_source_sha }}
+        run: bash .github/scripts/build-copr.sh

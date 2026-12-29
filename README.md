@@ -8,7 +8,7 @@ Start or stop eligible EC2/RDS instances, connect to instances and containers
 in your terminal, transfer and sync S3 files, and manage SSM port-forwarding
 sessions. Available for Fedora, Ubuntu, Windows 11, and macOS.
 
-[Overview](README.md) | [Installation](INSTALLATION.md) | [Configuration](CONFIGURATION.md) | [AWS Permissions](AWS_PERMISSIONS.md) | [License](LICENSE.md)
+[Overview](README.md) | [Configuration](CONFIGURATION.md) | [AWS Permissions](AWS_PERMISSIONS.md) | [License](LICENSE.md)
 
 ## Contents
 
@@ -25,13 +25,16 @@ sessions. Available for Fedora, Ubuntu, Windows 11, and macOS.
 
 ## Getting Started
 
-1. Follow [Installation](INSTALLATION.md) to install the app and connection tools.
+1. Follow [Installation](https://github.com/NyxAidios/AWS-Connect/wiki/Installation) to install the app and connection tools.
 
 1. Follow [Configuration](CONFIGURATION.md) to set up AWS profiles, sign in, and
    choose application preferences.
 
 1. Ask your administrator to check [AWS Permissions](AWS_PERMISSIONS.md) for the
    resources and actions you need. Successful login alone does not grant access.
+
+Windows and macOS packages are published independently on the same
+[release page](https://github.com/NyxAidios/AWS-Connect/releases).
 
 ## Accounts And Login
 
@@ -287,7 +290,7 @@ when you open About; no AWS login is required.
 
 If login succeeds but an operation fails, check the status bar and
 [Verify Access](AWS_PERMISSIONS.md#verify-access). For connection failures,
-check the [required tools](INSTALLATION.md#prerequisites) and target-side setup.
+check the [required tools](https://github.com/NyxAidios/AWS-Connect/wiki/Installation#prerequisites) and target-side setup.
 For application preferences or diagnostic logs, see
 [Configuration](CONFIGURATION.md#settings-and-log-files).
 

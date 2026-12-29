@@ -490,7 +490,6 @@ strings = SimpleNamespace(
     ABOUT="About",
     VERSION_CHECKING="(checking...)",
     OVERVIEW="Overview",
-    INSTALLATION="Installation",
     CONFIGURATION="Configuration",
     PERMISSIONS="AWS Permissions",
     LICENSE="License",

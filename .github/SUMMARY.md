@@ -11,7 +11,7 @@
 - **Auto-sync script:** `.github/scripts/sync_version.py`
 - **Auto-increment workflow:** GitHub Actions bumps the patch once per eligible push to `dev`
 - Pushes changing only `.github/**` or `.gitignore` do not bump versions
-- Root-level `README.md`, `INSTALLATION.md`, `CONFIGURATION.md`,
+- Root-level `README.md`, `CONFIGURATION.md`,
     `AWS_PERMISSIONS.md`, and `LICENSE.md` are bundled Help resources;
     changes participate in versioning, PR validation, package builds, and stable
     promotion. Non-bundled `.github` documentation retains its skips.
@@ -43,31 +43,37 @@ for the complete release procedure.
 
 #### **validate-pr.yml** - Pre-merge validation
 - Triggers on: Any PR to `dev`, `test`, or `main`
+- Enforces branch flow and reports dependency changes on PRs to `dev` and `test`
+- Checks Python and publishes coverage for source changes on PRs to `dev` and `test`
 - Validates version consistency
 - Checks spec file syntax
 - Verifies Python syntax
 - Tests package imports
 
+#### **lint-workflows.yml** - Workflow lint
+- Checks workflow changes in PRs to `dev` or `test` with a checksum-verified `actionlint` release
+
 #### **build-packages.yml** - Package building
- - Triggers on: Merged PR from `dev` to `test`, manual dispatch on any branch, or the weekly reusable-workflow caller
- - Builds for: **Fedora 44, Fedora 45**
- - Builds for: **Ubuntu 24.04 LTS** and **Ubuntu 26** (one DEB tested on 26.04 LTS and 26.10)
+ - Triggers on: Verified `dev` → `test` merge push, manual dispatch on any branch, or the weekly reusable-workflow caller
  - Builds for: **Windows 11** (single-file executable)
  - Builds for: **macOS** (app bundle)
- - Uses: Fedora and Ubuntu containers with Windows and macOS runners (desktop-focused)
+ - Linux binary builds run on Fedora Copr and Ubuntu Launchpad, not GitHub
  - Artifacts stored for 90 days for promotion
  - Comments on PR with build status
- - Manual builds default to Windows + macOS, with single-platform or all-package choices and an optional source ref
+ - Manual builds default to Windows + macOS, with single-platform choices and an optional source ref
  - Manual packages and test reports last 30 days; run-number filenames, no release, tags, or release baseline
  - Download branch packages from the run's Artifacts section; see [Manual Branch Builds](CICD.md#manual-branch-builds)
 
 #### **promote-packages.yml** - Release promotion
- - Triggers on: Merged PR to `main`, including bundled-Help-only changes
+ - Triggers on: Verified `test` → `main` merge push, including bundled-Help-only changes, or manual dispatch on `main`
  - Requires all expected package downloads before replacing a stable release
- - Carries Linux packages forward only for marked dependency-only builds with a complete same-version stable set
  - Creates GitHub Release with version tag
- - Attaches all RPM, DEB, Windows EXE, and macOS app zip packages to release
+ - Attaches the Windows executable and macOS app archive to the GitHub release
  - Comments on PR with release link
+
+#### **Copr jobs** in the package build and promotion workflows
+- Optionally builds the pinned source in the [test or stable Copr channel](CICD.md#publishing-fedora-packages-with-copr)
+- Runs after a qualifying release PR merge, without changing GitHub release gates
 
 Build/promotion PR comments use `pull-requests: write`; package build jobs use
 `contents: read`, while release publishing uses `contents: write`. The weekly
@@ -94,7 +100,7 @@ Bash script for local development:
 - **QUICKREF.md** - Quick reference guide
 - **SUMMARY.md** - Implementation overview (this file)
 - [README.md](../README.md) - App overview and everyday usage
-- [INSTALLATION.md](../INSTALLATION.md) - Prerequisites, installation, and launch
+- [Installation wiki](https://github.com/NyxAidios/AWS-Connect/wiki/Installation) - Prerequisites, installation, and launch
 - [CONFIGURATION.md](../CONFIGURATION.md) - AWS profiles/login and app preferences
 - [AWS_PERMISSIONS.md](../AWS_PERMISSIONS.md) - Permissions and administrator setup
 - [LICENSE.md](../LICENSE.md) - Verbatim GNU AGPLv3 license, also shown in Help
@@ -124,9 +130,6 @@ Bash script for local development:
 │                          ↓                                  │
 │              ┌────────────────────────┐                     │
 │              │  build-packages.yml    │                     │
-│              │  - Build Fedora 44 RPMs│                     │
-│              │  - Build Fedora 45 RPMs│                     │
-│              │  - Build Ubuntu DEBs   │                     │
 │              │  - Build Windows EXE   │                     │
 │              │  - Build macOS app     │                     │
 │              │  - Store artifacts     │                     │
@@ -159,11 +162,13 @@ Bash script for local development:
 aws-connect/
 ├── .github/
 │   ├── scripts/
+│   │   ├── build-copr.sh         # Submit the release commit to Copr
 │   │   ├── build-helper.sh       # Local build helper
 │   │   └── sync_version.py       # Version sync script
 │   ├── workflows/
 │   │   ├── auto-bump-dev.yml     # Increment patch on eligible dev pushes
 │   │   ├── validate-pr.yml       # Pre-merge validation
+│   │   ├── lint-workflows.yml    # Check workflow changes
 │   │   ├── build-packages.yml    # Test releases and manual branch artifacts
 │   │   └── promote-packages.yml  # Promote packages on main merge
 │   ├── CICD.md                   # Full CI/CD documentation
@@ -172,28 +177,27 @@ aws-connect/
 │   └── __version__.py            # 🎯 Single source of truth
 ├── aws-connect.spec           # Auto-synced from __version__.py
 ├── README.md                     # App overview and everyday usage
-├── INSTALLATION.md               # User installation and launch
 ├── CONFIGURATION.md              # AWS and app configuration
 ├── AWS_PERMISSIONS.md            # Permissions and target-side setup
 ├── LICENSE.md                    # GNU AGPLv3 license
 └── .gitignore                    # Updated for RPM artifacts
 ```
 
-## RPM Package Compatibility
+## Package Compatibility
 
 Packages are built for:
 
 ### Fedora 44
 ### Fedora 45
 ### Ubuntu 24.04 LTS
-### Ubuntu 26.04 LTS and 26.10 (shared DEB)
+### Ubuntu 26.04 LTS and 26.10
 ### Windows 11
 ### macOS
 
 ## Key Benefits
 
 1. **Single Source of Truth**: Version only needs updating in `__version__.py`
-2. **No Rebuild on Release**: Promotes exact tested artifacts from test to production
+2. **No Desktop Rebuild on Release**: Promotes the exact tested Windows and macOS artifacts
 3. **Desktop Focus**: Targets Fedora, Ubuntu, Windows, and macOS desktop distributions
 4. **Automated**: No manual intervention needed for builds/releases
 5. **Traceable**: Every release tied to a PR, every RPM to a git commit
@@ -225,21 +229,15 @@ by PR validation.
 
 ### For End Users
 
-```bash
-# Download the package from this repository's Releases page.
-sudo dnf install ./aws-connect-0.2.18-1.fc45.noarch.rpm
-sudo apt install ./aws-connect_0.2.18-1ubuntu2404_all.deb
-# Or run the Windows executable:
-# aws-connect-0.2.18-1-windows11.exe
-# Or run the macOS app bundle:
-# aws-connect-0.2.18-1-macos.app.zip
-```
+Follow the [installation wiki](https://github.com/NyxAidios/AWS-Connect/wiki/Installation)
+for GitHub Releases, Copr, or Launchpad.
 
 ## Next Steps
 
 Follow the [GitHub setup steps](CICD.md#setting-up-github-for-this-repository) to
 publish the branches, configure Actions and branch rules, and verify the first
 release through `dev` -> `test` -> `main`.
+For Ubuntu APT repositories, see the [Launchpad setup guide](LAUNCHPAD.md).
 
 ## Maintenance
 

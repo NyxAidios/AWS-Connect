@@ -1,0 +1,151 @@
+name: Publish Ubuntu PPAs
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [test, main]
+    paths:
+      - '**'
+      - '!.github/**'
+      - '!.gitignore'
+      - '!.git/**'
+      - 'README.md'
+      - 'CONFIGURATION.md'
+      - 'AWS_PERMISSIONS.md'
+      - 'LICENSE.md'
+
+permissions:
+  contents: read
+
+jobs:
+  release-merge:
+    if: github.repository == 'NyxAidios/AWS-Connect' && github.event_name == 'push' && vars.PPA_ENABLED == 'true'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/verify-release-merge.yml
+
+  prepare:
+    needs: release-merge
+    if: >-
+      !cancelled() &&
+      github.repository == 'NyxAidios/AWS-Connect' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (needs.release-merge.result == 'success' && needs.release-merge.outputs.pr-number != ''))
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      artifact: ${{ steps.source.outputs.artifact }}
+
+    steps:
+      - name: Install source packaging tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates dpkg-dev git python3
+
+      - name: Checkout the selected commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Prepare unsigned source uploads
+        id: source
+        env:
+          PPA_UPLOAD_EMAIL: ${{ vars.PPA_UPLOAD_EMAIL }}
+        run: |
+          if [[ -z "$PPA_UPLOAD_EMAIL" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+              echo "::error::Set PPA_UPLOAD_EMAIL to your public Launchpad upload address."
+              exit 1
+            fi
+            PPA_UPLOAD_EMAIL=preview@example.invalid
+          fi
+          # Checkout's temporary Git config does not persist in this container.
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" \
+            python3 .github/scripts/build_ppa_source.py \
+              --build "${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
+              --email "$PPA_UPLOAD_EMAIL" --output ppa-source
+          printf 'artifact=ppa-source-%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Store the source uploads
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.source.outputs.artifact }}
+          path: ppa-source
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: prepare
+    if: github.event_name == 'push'
+    environment: ${{ github.ref_name == 'main' && 'ppa-stable' || 'ppa-test' }}
+    permissions: {}
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Install signing and upload tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends devscripts dput gnupg
+
+      - name: Download the unsigned source uploads
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.prepare.outputs.artifact }}
+          path: ppa-source
+
+      - name: Sign and submit source packages
+        working-directory: ppa-source
+        env:
+          PPA_TARGET: ${{ github.ref_name == 'main' && 'ppa:nyxaidios/aws-connect' || 'ppa:nyxaidios/aws-connect-test' }}
+          PPA_SIGNING_FINGERPRINT: ${{ vars.PPA_SIGNING_FINGERPRINT }}
+          PPA_SIGNING_KEY: ${{ secrets.PPA_SIGNING_KEY }}
+          PPA_SIGNING_PASSPHRASE: ${{ secrets.PPA_SIGNING_PASSPHRASE }}
+        run: |
+          if [[ ! "$PPA_SIGNING_FINGERPRINT" =~ ^[0-9A-Fa-f]{40}$ ||
+                -z "$PPA_SIGNING_KEY" || -z "$PPA_SIGNING_PASSPHRASE" ]]; then
+            echo "::error::Configure the Launchpad fingerprint, signing key, and passphrase in this GitHub environment."
+            exit 1
+          fi
+          shopt -s nullglob
+          changes=()
+          for series in noble resolute stonking; do
+            files=("$series/"*_source.changes)
+            if [[ "${#files[@]}" -ne 1 || ! -s "${files[0]}" ]] ||
+               ! grep -Fxq "Distribution: $series" "${files[0]}"; then
+              echo "::error::Expected one source upload targeting $series."
+              exit 1
+            fi
+            changes+=("${files[0]}")
+          done
+
+          umask 077
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          trap 'gpgconf --kill gpg-agent; rm -rf -- "${GNUPGHOME:?}"' EXIT
+          printf '%s\n' "$PPA_SIGNING_PASSPHRASE" > "$GNUPGHOME/passphrase"
+          printf 'batch\nno-tty\npinentry-mode loopback\npassphrase-file %s\n' "$GNUPGHOME/passphrase" > "$GNUPGHOME/gpg.conf"
+          printf '%s\n' "$PPA_SIGNING_KEY" | gpg --quiet --import
+          printf '%s:6:\n' "$PPA_SIGNING_FINGERPRINT" | gpg --quiet --import-ownertrust
+          unset PPA_SIGNING_KEY PPA_SIGNING_PASSPHRASE
+
+          for upload in "${changes[@]}"; do
+            debsign -k"$PPA_SIGNING_FINGERPRINT" "$upload"
+            gpg --verify "$upload"
+            gpg --verify "${upload%_source.changes}.dsc"
+            dput --check-only "$PPA_TARGET" "$upload"
+          done
+          for upload in "${changes[@]}"; do
+            dput "$PPA_TARGET" "$upload"
+          done
+          printf 'Submitted all three source uploads to [%s](https://launchpad.net/~%s/+archive/ubuntu/%s). Check Launchpad for acceptance and build results.\n' \
+            "$PPA_TARGET" nyxaidios "${PPA_TARGET##*/}" >> "$GITHUB_STEP_SUMMARY"
