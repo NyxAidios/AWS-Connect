@@ -426,6 +426,13 @@ for failure-issue notifications. PR comments remain restricted to same-repositor
 non-fork PRs. The weekly workflow passes no custom secrets to the reusable
 workflow; it can use the built-in `GITHUB_TOKEN`.
 
+Release workflows run on pushes to the protected `test` and `main` branches,
+not PR merge refs. The shared [release merge check](workflows/verify-release-merge.yml)
+requires the pushed SHA to be the exact merge commit of a same-repository
+`dev` → `test` or `test` → `main` PR. It also supplies the verified PR number
+for build and promotion comments. Direct pushes and branch sync back-merges
+do not publish. Copr and Launchpad keep their existing branch-only environment rules.
+
 ### 1. Validate PR (`.github/workflows/validate-pr.yml`)
 
 **Triggers:** PRs to `dev`, `test`, or `main`
@@ -451,8 +458,8 @@ integrations are off; the workflow is not a required merge check.
 
 ### 2. Build Packages (`.github/workflows/build-packages.yml`)
 
-**Triggers:** Merged PR from `dev` to `test`, manual dispatch on any branch, or
-the reusable weekly dependency workflow.
+**Triggers:** A `test` push from a verified `dev` → `test` merge, manual
+dispatch on any branch, or the reusable weekly dependency workflow.
 
 **Release-build actions:**
 - Builds RPM packages for Fedora 44 and 45
@@ -516,7 +523,8 @@ Replace `RUN_ID` with the run's ID. The updated workflow must first be pushed to
 
 ### 3. Promote Packages (`.github/workflows/promote-packages.yml`)
 
-**Triggers:** Merged PR to `main`
+**Triggers:** A `main` push from a verified `test` → `main` merge, or manual
+dispatch on `main`.
 
 **Actions:**
 - Requires exactly one nonempty Linux package for each target: Fedora 44,

@@ -29,10 +29,9 @@ on:
         type: string
         required: false
         default: ''
-  pull_request:
+  push:
     branches:
       - test
-    types: [closed]
     paths:
       - '**'
       - '!.github/**'
@@ -49,17 +48,25 @@ permissions:
   pull-requests: write
 
 jobs:
+  release-merge:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/verify-release-merge.yml
+
   prepare:
+    needs: release-merge
     if: >-
-      inputs.scheduled == true ||
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.merged == true &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.head.ref == 'dev')
+      !cancelled() &&
+      (inputs.scheduled == true ||
+       github.event_name == 'workflow_dispatch' ||
+       (needs.release-merge.result == 'success' && needs.release-merge.outputs.pr-number != ''))
     runs-on: ubuntu-latest
     outputs:
       build_number: ${{ steps.calc.outputs.build_number }}
       source_sha: ${{ steps.calc.outputs.source_sha }}
+      pr-number: ${{ needs.release-merge.outputs.pr-number }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -219,9 +226,11 @@ jobs:
           retention-days: 90
 
       - name: Comment on PR with build results
-        if: always() && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
+        if: always() && needs.prepare.outputs.pr-number != ''
         continue-on-error: true
         uses: actions/github-script@v9
+        env:
+          RELEASE_PR: ${{ needs.prepare.outputs.pr-number }}
         with:
           script: |
             const version = '${{ steps.get_version.outputs.version }}';
@@ -230,8 +239,8 @@ jobs:
             const status = '${{ job.status }}';
             const emoji = status === 'success' ? '✅' : '❌';
 
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
+            await github.rest.issues.createComment({
+              issue_number: Number(process.env.RELEASE_PR),
               owner: context.repo.owner,
               repo: context.repo.repo,
               body: `${emoji} RPM build for Fedora ${fedora} ${status}\n\nVersion: ${version}-${release}.fc${fedora}`
@@ -384,9 +393,11 @@ jobs:
           retention-days: 30
 
       - name: Comment on PR with build results
-        if: always() && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
+        if: always() && needs.prepare.outputs.pr-number != ''
         continue-on-error: true
         uses: actions/github-script@v9
+        env:
+          RELEASE_PR: ${{ needs.prepare.outputs.pr-number }}
         with:
           script: |
             const version = '${{ steps.get_version.outputs.version }}';
@@ -396,8 +407,8 @@ jobs:
             const status = '${{ job.status }}';
             const emoji = status === 'success' ? '✅' : '❌';
 
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
+            await github.rest.issues.createComment({
+              issue_number: Number(process.env.RELEASE_PR),
               owner: context.repo.owner,
               repo: context.repo.repo,
               body: `${emoji} DEB build on Ubuntu ${ubuntu} ${status}\n\nVersion: ${version}-${release}ubuntu${ubuntuTag}`
@@ -568,17 +579,19 @@ jobs:
           retention-days: 30
 
       - name: Comment on PR with build results
-        if: always() && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
+        if: always() && needs.prepare.outputs.pr-number != ''
         continue-on-error: true
         uses: actions/github-script@v9
+        env:
+          RELEASE_PR: ${{ needs.prepare.outputs.pr-number }}
         with:
           script: |
             const version = '${{ steps.get_version.outputs.version }}';
             const status = '${{ job.status }}';
             const emoji = status === 'success' ? '✅' : '❌';
 
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
+            await github.rest.issues.createComment({
+              issue_number: Number(process.env.RELEASE_PR),
               owner: context.repo.owner,
               repo: context.repo.repo,
               body: `${emoji} Windows 11 executable build ${status}\n\nVersion: ${version}`
@@ -687,27 +700,31 @@ jobs:
           retention-days: 30
 
       - name: Comment on PR with build results
-        if: always() && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
+        if: always() && needs.prepare.outputs.pr-number != ''
         continue-on-error: true
         uses: actions/github-script@v9
+        env:
+          RELEASE_PR: ${{ needs.prepare.outputs.pr-number }}
         with:
           script: |
             const version = '${{ steps.get_version.outputs.version }}';
             const status = '${{ job.status }}';
             const emoji = status === 'success' ? '✅' : '❌';
 
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
+            await github.rest.issues.createComment({
+              issue_number: Number(process.env.RELEASE_PR),
               owner: context.repo.owner,
               repo: context.repo.repo,
               body: `${emoji} macOS app bundle build ${status}\n\nVersion: ${version}`
             });
 
   build-copr-test:
-    needs: build-rpm
-    if: github.event_name == 'pull_request' && vars.COPR_ENABLED == 'true'
+    needs: [prepare, build-rpm]
+    if: github.event_name == 'push' && vars.COPR_ENABLED == 'true' && needs.prepare.outputs.pr-number != ''
     permissions: {}
     uses: ./.github/workflows/build-copr.yml
+    with:
+      release-pr: ${{ needs.prepare.outputs.pr-number }}
 
   create-test-release:
     needs: [prepare, build-rpm, build-deb, verify-ubuntu26-deb, build-windows, build-macos]
@@ -856,16 +873,18 @@ jobs:
           git push origin "v${VERSION}-build.${BUILD_NUMBER}"
 
       - name: Comment on PR with release info
-        if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
+        if: needs.prepare.outputs.pr-number != ''
         continue-on-error: true
         uses: actions/github-script@v9
+        env:
+          RELEASE_PR: ${{ needs.prepare.outputs.pr-number }}
         with:
           script: |
             const version = '${{ steps.get_version.outputs.version }}';
             const releaseUrl = '${{ steps.create_release.outputs.release_url }}';
 
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
+            await github.rest.issues.createComment({
+              issue_number: Number(process.env.RELEASE_PR),
               owner: context.repo.owner,
               repo: context.repo.repo,
               body: `🧪 Test Release v${version} has been published!\n\n[View Test Release](${releaseUrl})\n\n⚠️ This is a pre-release for testing purposes.`

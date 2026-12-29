@@ -63,6 +63,7 @@ jobs:
               - '.github/workflows/lint-workflows.yml'
               - '.github/workflows/promote-packages.yml'
               - '.github/workflows/publish-ppa.yml'
+              - '.github/workflows/verify-release-merge.yml'
               - '.github/workflows/weekly-dependency-build.yml'
               - '.github/workflows/auto-bump-dev.yml'
               - '.github/scripts/**'

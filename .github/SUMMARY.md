@@ -54,7 +54,7 @@ for the complete release procedure.
 - Checks workflow changes in PRs to `dev` or `test` with a checksum-verified `actionlint` release
 
 #### **build-packages.yml** - Package building
- - Triggers on: Merged PR from `dev` to `test`, manual dispatch on any branch, or the weekly reusable-workflow caller
+ - Triggers on: Verified `dev` → `test` merge push, manual dispatch on any branch, or the weekly reusable-workflow caller
  - Builds for: **Fedora 44, Fedora 45**
  - Builds for: **Ubuntu 24.04 LTS** and **Ubuntu 26** (one DEB tested on 26.04 LTS and 26.10)
  - Builds for: **Windows 11** (single-file executable)
@@ -67,7 +67,7 @@ for the complete release procedure.
  - Download branch packages from the run's Artifacts section; see [Manual Branch Builds](CICD.md#manual-branch-builds)
 
 #### **promote-packages.yml** - Release promotion
- - Triggers on: Merged PR to `main`, including bundled-Help-only changes
+ - Triggers on: Verified `test` → `main` merge push, including bundled-Help-only changes, or manual dispatch on `main`
  - Requires all expected package downloads before replacing a stable release
  - Carries Linux packages forward only for marked dependency-only builds with a complete same-version stable set
  - Creates GitHub Release with version tag
