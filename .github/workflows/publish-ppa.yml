@@ -2,9 +2,8 @@ name: Publish Ubuntu PPAs
 
 on:
   workflow_dispatch:
-  pull_request:
+  push:
     branches: [test, main]
-    types: [closed]
     paths:
       - '**'
       - '!.github/**'
@@ -20,16 +19,20 @@ permissions:
   contents: read
 
 jobs:
+  release-merge:
+    if: github.repository == 'NyxAidios/AWS-Connect' && github.event_name == 'push' && vars.PPA_ENABLED == 'true'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/verify-release-merge.yml
+
   prepare:
+    needs: release-merge
     if: >-
+      !cancelled() &&
       github.repository == 'NyxAidios/AWS-Connect' &&
       (github.event_name == 'workflow_dispatch' ||
-       (vars.PPA_ENABLED == 'true' &&
-        github.event_name == 'pull_request' &&
-        github.event.pull_request.merged == true &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        ((github.ref == 'refs/heads/test' && github.head_ref == 'dev') ||
-         (github.ref == 'refs/heads/main' && github.head_ref == 'test'))))
+       (needs.release-merge.result == 'success' && needs.release-merge.outputs.pr-number != ''))
     runs-on: ubuntu-latest
     container: ubuntu:26.04
     timeout-minutes: 15
@@ -79,7 +82,7 @@ jobs:
 
   publish:
     needs: prepare
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'push'
     environment: ${{ github.ref_name == 'main' && 'ppa-stable' || 'ppa-test' }}
     permissions: {}
     runs-on: ubuntu-latest

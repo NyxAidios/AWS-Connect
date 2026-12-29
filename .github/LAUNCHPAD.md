@@ -116,8 +116,11 @@ to pause automatic uploads.
 
 ## How it builds
 
-The workflow prepares source-only bundles from the merged Git snapshot. Each
-bundle targets a single Ubuntu series in its generated `debian/changelog`.
+The workflow runs on a `test` or `main` push and verifies that the exact pushed
+commit merged the expected same-repository release PR. This lets GitHub authorize
+the protected branch, not a `refs/pull/*/merge` ref. Direct pushes and back-merges
+do not upload. Each source bundle targets a single Ubuntu series in its generated
+`debian/changelog`.
 The app's upstream version is unchanged; the run number, attempt, and Ubuntu
 release make each PPA package version distinct. Launchpad builds and runs the
 headless tests using the Ubuntu SDK/Qt packages, with no AWS credentials.

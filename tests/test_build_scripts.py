@@ -102,22 +102,20 @@ class BuildScriptTests(unittest.TestCase):
         for name, job in jobs.items():
             condition = re.search(r"(?m)^    if: (.*(?:\n      .*)*)", job).group(1)
             conditions[name] = " ".join(condition.removeprefix(">-").split())
-        repository = "example/aws-connect"
         context = {
             "github.event_name": "workflow_dispatch",
             "github.ref": "refs/heads/dev",
-            "github.repository": repository,
-            "github.event.pull_request.merged": False,
-            "github.event.pull_request.head.ref": "",
-            "github.event.pull_request.head.repo.full_name": "",
             "inputs.scheduled": False,
             "inputs.platforms": "windows-macos",
+            "needs.prepare.outputs.pr-number": "",
+            "needs.release-merge.outputs.pr-number": "",
             "vars.COPR_ENABLED": "true",
             **{f"needs.{name}.result": "success" for name in jobs},
+            "needs.release-merge.result": "skipped",
         }
 
         def enabled(name, values):
-            condition = conditions[name].replace("always()", "True")
+            condition = conditions[name].replace("always()", "True").replace("!cancelled()", "True")
             condition = re.sub(
                 r"(?<!['\"])\b(true|false)\b(?!['\"])", lambda match: match.group().capitalize(), condition
             )
@@ -149,22 +147,29 @@ class BuildScriptTests(unittest.TestCase):
                     )
                 )
 
-        for scheduled, event in ((False, "pull_request"), (True, "schedule"), (True, "workflow_dispatch")):
+        for scheduled, event in ((False, "push"), (True, "schedule"), (True, "workflow_dispatch")):
             values = {
                 **context,
                 "github.event_name": event,
-                "github.event.pull_request.merged": True,
-                "github.event.pull_request.head.ref": "dev",
-                "github.event.pull_request.head.repo.full_name": repository,
                 "inputs.scheduled": scheduled,
                 "inputs.platforms": "",
             }
             if scheduled:
                 values.update({"needs.build-rpm.result": "skipped", "needs.build-deb.result": "skipped"})
+            else:
+                values.update(
+                    {
+                        "needs.release-merge.result": "success",
+                        "needs.release-merge.outputs.pr-number": "12",
+                        "needs.prepare.outputs.pr-number": "12",
+                    }
+                )
             with self.subTest(event=event, scheduled=scheduled):
                 expected = {"prepare", "build-windows", "build-macos", "create-test-release"}
                 if not scheduled:
-                    expected.update({"build-rpm", "build-deb", "verify-ubuntu26-deb", "build-copr-test"})
+                    expected.update(
+                        {"release-merge", "build-rpm", "build-deb", "verify-ubuntu26-deb", "build-copr-test"}
+                    )
                     self.assertFalse(enabled("build-copr-test", {**values, "vars.COPR_ENABLED": ""}))
                 self.assertEqual({name for name in jobs if enabled(name, values)}, expected)
                 required = (
@@ -184,20 +189,16 @@ class BuildScriptTests(unittest.TestCase):
                         with self.subTest(job=name, result=result):
                             self.assertFalse(enabled("create-test-release", {**values, f"needs.{name}.result": result}))
 
-        for merged, head, head_repository in (
-            (False, "dev", repository),
-            (True, "feature/native-builds", repository),
-            (True, "dev", "fork/aws-connect"),
-        ):
+        for number, result in (("", "success"), ("", "skipped"), ("12", "failure"), ("12", "cancelled")):
             values = {
                 **context,
-                "github.event_name": "pull_request",
-                "github.event.pull_request.merged": merged,
-                "github.event.pull_request.head.ref": head,
-                "github.event.pull_request.head.repo.full_name": head_repository,
+                "github.event_name": "push",
+                "needs.release-merge.outputs.pr-number": number,
+                "needs.release-merge.result": result,
             }
-            with self.subTest(merged=merged, head=head, repository=head_repository):
+            with self.subTest(pr=number, result=result):
                 self.assertFalse(enabled("prepare", values))
+                self.assertFalse(enabled("build-copr-test", values))
 
     def test_branch_builds_skip_release_metadata_and_keep_downloadable_artifacts(self):
         workflow = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
@@ -829,6 +830,7 @@ class BuildScriptTests(unittest.TestCase):
             "promote-packages",
             "publish-ppa",
             "validate-pr",
+            "verify-release-merge",
             "weekly-dependency-build",
         ):
             self.assertIn(f"include .github/workflows/{name}.yml", manifest)
@@ -842,6 +844,61 @@ class BuildScriptTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 workflow = (ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
                 self.assertEqual(re.findall(r"python-version: '([^']+)'", workflow), ["3.15"] * count)
+
+    def test_release_merge_verifier_only_accepts_the_exact_same_repository_merge(self):
+        workflow = (ROOT / ".github/workflows/verify-release-merge.yml").read_text(encoding="utf-8")
+        script = textwrap.dedent(workflow.split("python3 - <<'PY'\n", 1)[1].split("\n          PY", 1)[0])
+        program = self.root / "verify_merge.py"
+        program.write_text(script, encoding="utf-8")
+        results = self.root / "github-output"
+        repo = "example/aws-connect"
+        sha = "1" * 64
+
+        def branch(name, repository=repo):
+            return {"ref": name, "repo": {"full_name": repository}}
+
+        def check(base, pages):
+            results.unlink(missing_ok=True)
+            environment = {
+                "GITHUB_REPOSITORY": repo,
+                "GITHUB_REF_NAME": base,
+                "GITHUB_SHA": sha,
+                "GITHUB_OUTPUT": str(results),
+            }
+            with (
+                patch.dict("os.environ", environment),
+                patch("subprocess.check_output", return_value=json.dumps(pages)) as api,
+            ):
+                runpy.run_path(str(program), run_name="__main__")
+            api.assert_called_once_with(
+                ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/commits/{sha}/pulls?per_page=100"],
+                encoding="utf-8",
+            )
+            return results.read_text(encoding="utf-8") if results.exists() else ""
+
+        merged = {
+            "number": 12,
+            "state": "closed",
+            "merged_at": "2026-12-29T19:49:42Z",
+            "merge_commit_sha": sha,
+            "head": branch("dev"),
+            "base": branch("test"),
+        }
+        self.assertEqual(check("test", [[], [merged]]), "pr-number=12\n")
+        self.assertEqual(
+            check("main", [[{**merged, "head": branch("test"), "base": branch("main")}]]), "pr-number=12\n"
+        )
+        for label, other in (
+            ("direct push", None),
+            ("back-merge", {**merged, "head": branch("main")}),
+            ("fork PR", {**merged, "head": branch("dev", "fork/aws-connect")}),
+            ("PR head rather than merge", {**merged, "merge_commit_sha": "2" * 64}),
+            ("unmerged", {**merged, "merged_at": None}),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(check("test", [[other]] if other else [[]]), "")
+        with self.assertRaisesRegex(SystemExit, "Ambiguous"):
+            check("test", [[merged, {**merged, "number": 13}]])
 
     def test_ppa_source_builder_trusts_only_the_mounted_checkout(self):
         workflow = (ROOT / ".github/workflows/publish-ppa.yml").read_text(encoding="utf-8")
@@ -989,9 +1046,9 @@ class BuildScriptTests(unittest.TestCase):
 
         for workflow, event in (
             ("auto-bump-dev", "push"),
-            ("build-packages", "pull_request"),
-            ("promote-packages", "pull_request"),
-            ("publish-ppa", "pull_request"),
+            ("build-packages", "push"),
+            ("promote-packages", "push"),
+            ("publish-ppa", "push"),
         ):
             text = (ROOT / f".github/workflows/{workflow}.yml").read_text(encoding="utf-8")
             event_block = re.search(rf"(?ms)^  {event}:\n.*?(?=^  \S|\Z)", text).group()

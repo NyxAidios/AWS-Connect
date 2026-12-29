@@ -3,6 +3,10 @@ name: Build Fedora packages on Copr
 on:
   workflow_call:
     inputs:
+      release-pr:
+        description: 'Release PR number from the protected branch merge check'
+        type: string
+        required: true
       source-url:
         description: 'Public source RPM asset from the promoted GitHub release (stable only)'
         type: string
@@ -14,11 +18,9 @@ jobs:
   build:
     if: >-
       github.repository == 'NyxAidios/AWS-Connect' &&
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      ((github.ref == 'refs/heads/test' && github.head_ref == 'dev') ||
-       (github.ref == 'refs/heads/main' && github.head_ref == 'test'))
+      github.event_name == 'push' &&
+      inputs.release-pr != '' &&
+      (github.ref == 'refs/heads/test' || github.ref == 'refs/heads/main')
     environment: ${{ github.ref_name == 'main' && 'copr-stable' || 'copr-test' }}
     runs-on: ubuntu-latest
     container: fedora:45
