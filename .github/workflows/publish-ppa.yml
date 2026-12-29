@@ -62,9 +62,11 @@ jobs:
             fi
             PPA_UPLOAD_EMAIL=preview@example.invalid
           fi
-          python3 .github/scripts/build_ppa_source.py \
-            --build "${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
-            --email "$PPA_UPLOAD_EMAIL" --output ppa-source
+          # Checkout's temporary Git config does not persist in this container.
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" \
+            python3 .github/scripts/build_ppa_source.py \
+              --build "${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
+              --email "$PPA_UPLOAD_EMAIL" --output ppa-source
           printf 'artifact=ppa-source-%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - name: Store the source uploads

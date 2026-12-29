@@ -843,6 +843,25 @@ class BuildScriptTests(unittest.TestCase):
                 workflow = (ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
                 self.assertEqual(re.findall(r"python-version: '([^']+)'", workflow), ["3.15"] * count)
 
+    def test_ppa_source_builder_trusts_only_the_mounted_checkout(self):
+        workflow = (ROOT / ".github/workflows/publish-ppa.yml").read_text(encoding="utf-8")
+        prepare = workflow.split("- name: Prepare unsigned source uploads\n", 1)[1].split("\n      - name:", 1)[0]
+        command = next(
+            line
+            for line in prepare.replace("\\\n", "").splitlines()
+            if "python3 .github/scripts/build_ppa_source.py " in line
+        )
+        tokens = shlex.split(command)
+        git_config = dict(token.split("=", 1) for token in tokens[: tokens.index("python3")])
+        self.assertEqual(
+            git_config,
+            {
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "safe.directory",
+                "GIT_CONFIG_VALUE_0": "$GITHUB_WORKSPACE",
+            },
+        )
+
     def test_ppa_source_uploads_use_the_same_snapshot_and_target_each_series(self):
         ppa = load_script("build_ppa_source")
         snapshot = self.root / "snapshot"

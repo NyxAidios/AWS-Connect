@@ -106,10 +106,13 @@ can upload to; the key itself is not restricted to one archive.
    publications in [AWS Connect](https://launchpad.net/~nyxaidios/+archive/ubuntu/aws-connect).
    On Ubuntu, follow the [PPA installation steps](../INSTALLATION.md#ubuntu-ppa-repositories).
 
-If an upload is rejected, check Launchpad's email and package logs. After
-correcting the problem, rerun **all jobs**, not just the upload job: already
-accepted versions cannot be uploaded again, and the new attempt creates a
-new version. Remove `PPA_ENABLED` to pause automatic uploads.
+If an upload is rejected, check Launchpad's email and package logs. After a
+settings or credential fix, rerun **all jobs**, not just the upload job:
+already accepted versions cannot be uploaded again, and the new attempt
+creates a new version. A rerun still uses the original commit and workflow.
+To pick up a workflow fix, use a fresh manual source preview from the corrected
+branch or a new release PR merge for automatic uploads. Remove `PPA_ENABLED`
+to pause automatic uploads.
 
 ## How it builds
 
@@ -118,6 +121,8 @@ bundle targets a single Ubuntu series in its generated `debian/changelog`.
 The app's upstream version is unchanged; the run number, attempt, and Ubuntu
 release make each PPA package version distinct. Launchpad builds and runs the
 headless tests using the Ubuntu SDK/Qt packages, with no AWS credentials.
+The source step trusts only its own mounted checkout for Git commands, because
+the container can run under a different user from the checkout owner.
 
 Only the separate upload job reads the signing secrets; it downloads source
 bundles and does not check out or execute PR code. Forks, unmerged PRs, and
