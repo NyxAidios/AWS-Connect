@@ -1,0 +1,9 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: AWS Connect
+Source: https://github.com/NyxAidios/AWS-Connect
+
+Files: *
+Copyright: AWS Connect contributors
+License: AGPL-3.0-only
+ The complete GNU Affero General Public License, version 3, is installed
+ in /usr/share/doc/aws-connect/LICENSE.md.

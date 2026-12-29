@@ -1,0 +1,25 @@
+#!/usr/bin/make -f
+
+export PYBUILD_NAME = aws-connect
+export PYBUILD_SYSTEM = pyproject
+export PYTHONDONTWRITEBYTECODE = 1
+export QT_QPA_PLATFORM = offscreen
+
+icon_root = aws_connect/project/assets/icons/hicolor
+share = debian/aws-connect/usr/share
+
+%:
+	dh $@ --buildsystem=pybuild
+
+override_dh_auto_test:
+	python3 -m pytest tests -q -p no:cacheprovider
+
+override_dh_auto_install:
+	dh_auto_install
+	install -Dm0644 aws_connect/project/assets/desktop/aws-connect.desktop $(share)/applications/aws-connect.desktop
+	set -e; for icon in $(icon_root)/*/apps/aws-connect.png $(icon_root)/scalable/apps/aws-connect.svg; do \
+		install -Dm0644 "$$icon" "$(share)/icons/hicolor/$${icon#$(icon_root)/}"; \
+	done
+
+override_dh_compress:
+	dh_compress -XLICENSE.md

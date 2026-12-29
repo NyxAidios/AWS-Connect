@@ -11,6 +11,7 @@ Install AWS Connect and the tools needed to connect to your AWS resources.
 - [Fedora Copr Repositories](#fedora-copr-repositories)
 - [Source Installation](#source-installation)
 - [Next Steps](#next-steps)
+- [Ubuntu PPA Repositories](#ubuntu-ppa-repositories)
 - [Installation Troubleshooting](#installation-troubleshooting)
 
 ## Prerequisites
@@ -162,6 +163,25 @@ Set up your [AWS profiles and application preferences](CONFIGURATION.md), then
 follow the [everyday workflows](README.md#browsing-resources). Ask your
 administrator to check [AWS Permissions](AWS_PERMISSIONS.md) if login succeeds
 but resource access fails.
+
+## Ubuntu PPA Repositories
+
+On Ubuntu 24.04 LTS, 26.04 LTS, or 26.10, use the
+[stable Launchpad PPA](https://launchpad.net/~nyxaidios/+archive/ubuntu/aws-connect)
+once it has a published package for your release. If `add-apt-repository` is
+unavailable, install `software-properties-common` first.
+
+```bash
+sudo add-apt-repository ppa:nyxaidios/aws-connect
+sudo apt update
+sudo apt install aws-connect
+```
+
+For pre-release testing, use the
+[test PPA](https://launchpad.net/~nyxaidios/+archive/ubuntu/aws-connect-test)
+instead by substituting `ppa:nyxaidios/aws-connect-test`. Keep only one channel
+enabled. If a PPA does not yet have a package for your Ubuntu release, use the
+[GitHub DEB](#pre-built-packages).
 
 ## Installation Troubleshooting
 

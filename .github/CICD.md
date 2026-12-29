@@ -716,6 +716,13 @@ transitive packages shipped in the frozen builds.
    to `main`. Select the installed App by name in GitHub rather than putting
    its ID in the import file.
 
+### Optional Launchpad PPAs
+
+The [Launchpad guide](LAUNCHPAD.md) covers creating the test and stable PPAs,
+registering the dedicated signing key, and enabling automatic source uploads
+for Ubuntu 24.04, 26.04, and 26.10. The PPA workflow does not change the
+existing GitHub DEB release or promotion.
+
 ## Branch Protection Recommendations
 
 To import [the `test` ruleset](rulesets/test.json) and

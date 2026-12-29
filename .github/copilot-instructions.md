@@ -281,6 +281,10 @@ Never hardcode `~/.config` or `/`‑joined paths. Use the platform helpers in
   empty directories and symlinks, before packaging; keep the executable staging
   regression aligned. Legacy DEB upgrades may warn about non-empty old directories;
   never add recursive cleanup or rewrite dpkg's database to suppress those warnings.
+- Launchpad uses `debian/` and native Ubuntu build dependencies. Keep its
+  launcher, Help, license, icons, and regression suite aligned with the GitHub
+  DEB. The PPA workflow signs source uploads only after same-repository release
+  PR merges, with branch-scoped credentials; manual runs prepare unsigned bundles.
 - Linux RPM/DEB installs stage every PNG from
   `aws_connect/project/assets/icons/hicolor/<size>/apps/aws-connect.png` into
   `/usr/share/icons/hicolor/<size>/apps/aws-connect.png` with mode `0644`.

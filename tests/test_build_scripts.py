@@ -6,6 +6,7 @@ import runpy
 import shlex
 import subprocess
 import sys
+import tarfile
 import tempfile
 import textwrap
 import tomllib
@@ -826,6 +827,7 @@ class BuildScriptTests(unittest.TestCase):
             "build-packages",
             "lint-workflows",
             "promote-packages",
+            "publish-ppa",
             "validate-pr",
             "weekly-dependency-build",
         ):
@@ -840,6 +842,51 @@ class BuildScriptTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 workflow = (ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
                 self.assertEqual(re.findall(r"python-version: '([^']+)'", workflow), ["3.15"] * count)
+
+    def test_ppa_source_uploads_use_the_same_snapshot_and_target_each_series(self):
+        ppa = load_script("build_ppa_source")
+        snapshot = self.root / "snapshot"
+        (snapshot / "aws_connect").mkdir(parents=True)
+        (snapshot / "aws_connect" / "__version__.py").write_text('__version__ = "1.2.3"\n', encoding="utf-8")
+        (snapshot / "debian").mkdir()
+        commit = "abc123"
+        builds = {}
+        output = self.root / "uploads"
+
+        def build(command, *, cwd, check, stdout=None):
+            self.assertTrue(check)
+            if command[:2] == ["git", "archive"]:
+                self.assertEqual(command[-1], commit)
+                with tarfile.open(fileobj=stdout, mode="w") as archive:
+                    for child in snapshot.iterdir():
+                        archive.add(child, arcname=child.name)
+                return
+
+            self.assertEqual(command[0], "dpkg-buildpackage")
+            self.assertTrue({"-S", "-us", "-uc"}.issubset(command))
+            changelog = (cwd / "debian" / "changelog").read_text(encoding="utf-8")
+            match = re.match(r"aws-connect \((.+)\) (\w+); urgency=medium", changelog)
+            version, series = match.groups()
+            self.assertIn(f"from commit {commit}", changelog)
+            self.assertIn("<ppa@example.com>", changelog)
+            builds[series] = version
+            for suffix in (".dsc", ".tar.xz", "_source.buildinfo", "_source.changes"):
+                (cwd.parent / f"aws-connect_{version}{suffix}").write_text(series, encoding="utf-8")
+
+        with (
+            patch.object(ppa.subprocess, "check_output", return_value=f"{commit} 1760000000"),
+            patch.object(ppa.subprocess, "run", side_effect=build),
+        ):
+            ppa.build_sources("8.2", "ppa@example.com", output)
+
+        self.assertEqual(
+            builds,
+            {"noble": "1.2.3+ppa8.2~24.04", "resolute": "1.2.3+ppa8.2~26.04", "stonking": "1.2.3+ppa8.2~26.10"},
+        )
+        self.assertEqual(
+            {path.parent.name: path.read_text(encoding="utf-8") for path in output.glob("*/*_source.changes")},
+            {series: series for series in builds},
+        )
 
     def test_pr_quality_checks_run_before_promotion_to_test(self):
         validation = (ROOT / ".github/workflows/validate-pr.yml").read_text(encoding="utf-8")
@@ -906,6 +953,7 @@ class BuildScriptTests(unittest.TestCase):
             ([".github/CICD.md", ".github/QUICKREF.md"], False),
             ([".gitignore"], False),
             (["aws_connect/app.py"], True),
+            (["debian/control"], True),
             (["tests/test_help.py"], True),
         )
 
@@ -924,6 +972,7 @@ class BuildScriptTests(unittest.TestCase):
             ("auto-bump-dev", "push"),
             ("build-packages", "pull_request"),
             ("promote-packages", "pull_request"),
+            ("publish-ppa", "pull_request"),
         ):
             text = (ROOT / f".github/workflows/{workflow}.yml").read_text(encoding="utf-8")
             event_block = re.search(rf"(?ms)^  {event}:\n.*?(?=^  \S|\Z)", text).group()
