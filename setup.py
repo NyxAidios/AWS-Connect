@@ -51,7 +51,7 @@ packages = find_packages()
 
 setup(
     name="aws-connect",
-    version="0.4.49",
+    version="0.4.50",
     description="AWS Connect GUI app",
     license="AGPL-3.0-only",
     license_files=["LICENSE.md"],
