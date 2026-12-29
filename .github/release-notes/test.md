@@ -2,11 +2,13 @@
 
 🧪 **This is a TEST release from the {{BRANCH}} branch.**
 
-Full builds include Fedora 44/45, Ubuntu 24.04 LTS, Ubuntu 26, Windows 11, and
-macOS packages. Use the shared `ubuntu26` DEB on Ubuntu 26.04 LTS or 26.10.
-Weekly dependency-only builds include Windows and macOS packages only.
-Fedora users can find successful pre-release RPM builds in the
-[test Copr repository](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect-test/).
+GitHub provides the Windows 11 executable and macOS app archive. For Linux,
+use the [Fedora test Copr](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect-test/)
+or [Ubuntu test PPA](https://launchpad.net/~nyxaidios/+archive/ubuntu/aws-connect-test)
+when the corresponding native build is available. Weekly dependency-only
+builds refresh Windows and macOS only.
+
+See the [installation wiki](https://github.com/NyxAidios/AWS-Connect/wiki/Installation).
 
 ## ⚠️ Note
 

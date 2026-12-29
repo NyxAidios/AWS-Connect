@@ -7,7 +7,7 @@
 GitHub Actions increments the patch remotely after each eligible push to `dev`;
 no local setup is needed. Pushes changing only `.github/**` or `.gitignore`
 are ignored, as are the action's own version commits. Root-level `README.md`,
-`INSTALLATION.md`, `CONFIGURATION.md`, `AWS_PERMISSIONS.md`, and `LICENSE.md` are bundled Help
+`CONFIGURATION.md`, `AWS_PERMISSIONS.md`, and `LICENSE.md` are bundled Help
 resources: changes participate in
 versioning, PR validation, package builds, and stable promotion through the
 normal branch flow. Non-bundled `.github` documentation retains its skips.
@@ -57,9 +57,9 @@ feature/my-feature
        ↓ (PR)
       dev ──────────────────┐
        ↓ (PR)               │
-      test ← Build RPMs     │
+      test ← Test builds    │
        ↓ (PR)               │  development
-      main ← Promote RPMs   │  cycle
+      main ← Stable builds  │  cycle
        ↓                    │
    Release vX.Y.Z           │
        ↓                    │
@@ -75,7 +75,7 @@ git checkout dev
 git pull --ff-only origin dev
 ```
 **Create PR:** `dev` → `test`
-**On merge:** Fedora RPMs, Ubuntu DEBs, Windows EXE, and macOS app built automatically
+**On merge:** GitHub builds the Windows executable and macOS app; Copr and Launchpad build the test Linux packages.
 
 ### Testing → Production
 ```bash
@@ -83,7 +83,7 @@ git checkout test
 git pull --ff-only origin test
 ```
 **Create PR:** `test` → `main`
-**On merge:** GitHub Release created with RPMs attached
+**On merge:** GitHub promotes Windows and macOS binaries. Linux publishes to the stable Copr and Launchpad channels.
 
 ## Helper Commands
 
@@ -115,18 +115,17 @@ For a new GitHub repository, follow the [repository setup steps](CICD.md#setting
 | **lint-workflows.yml** | Workflow changes in PRs to `dev` or `test` | Check workflow syntax and expressions with `actionlint` |
 | **build-packages.yml** | Verified `dev` → `test` merge push, or manual dispatch | Publish test packages, or download-only branch builds |
 | **promote-packages.yml** | Verified `test` → `main` merge push, or manual dispatch on `main` | Create release, attach packages |
-| **Copr jobs** in the package build and promotion workflows | Verified release merge push to `test` or `main` | Rebuild the tested Fedora SRPM in the matching [Copr channel](CICD.md#publishing-fedora-packages-with-copr) |
+| **Copr jobs** in the package build and promotion workflows | Verified release merge push to `test` or `main` | Build the pinned source in the matching [Copr channel](CICD.md#publishing-fedora-packages-with-copr) |
 | **sync-branches.yml** | Merge `dev` to `test` or `test` to `main` | Merge release branch changes back downstream |
 | **weekly-dependency-build.yml** | Schedule or manual dispatch | Check dependencies and build Windows/macOS when a same-version stable release exists |
 | **publish-ppa.yml** | Verified merge push to `test`/`main`, or manual source preparation | Prepare and optionally submit [Ubuntu PPA source packages](LAUNCHPAD.md) |
 
-## RPM Package Names
+## Package Names
 
 ```
 aws-connect-X.Y.Z-R.fc44.noarch.rpm
 aws-connect-X.Y.Z-R.fc45.noarch.rpm
-aws-connect_X.Y.Z-Rubuntu2404_all.deb
-aws-connect_X.Y.Z-Rubuntu26_all.deb  # Ubuntu 26.04 LTS and 26.10
+aws-connect_X.Y.Z+ppaN.A~UBUNTU_VERSION_all.deb
 aws-connect-X.Y.Z-R-windows11.exe
 aws-connect-X.Y.Z-R-macos.app.zip
 ```
@@ -152,7 +151,7 @@ git commit -am "Fix critical issue"
 Push the feature branch, then use **Actions > Build Packages > Run workflow**.
 Select that branch and leave **ref** empty, or select `dev` and set **ref** to
 the feature branch if it does not yet have the updated workflow. Choose
-`windows-macos` (default), `windows`, `macos`, or `all`.
+`windows-macos` (default), `windows`, or `macos`.
 
 ```bash
 gh workflow run build-packages.yml --ref dev -f ref=feature/my-feature -f platforms=windows-macos

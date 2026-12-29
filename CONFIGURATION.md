@@ -2,7 +2,7 @@
 
 Set up AWS profiles, sign in, and choose your AWS Connect preferences.
 
-[Overview](README.md) | [Installation](INSTALLATION.md) | [Configuration](CONFIGURATION.md) | [AWS Permissions](AWS_PERMISSIONS.md) | [License](LICENSE.md)
+[Overview](README.md) | [Configuration](CONFIGURATION.md) | [AWS Permissions](AWS_PERMISSIONS.md) | [License](LICENSE.md)
 
 ## Contents
 
@@ -16,7 +16,7 @@ Set up AWS profiles, sign in, and choose your AWS Connect preferences.
 
 ## Initial AWS Setup
 
-Install the [required tools](INSTALLATION.md#prerequisites) before configuring
+Install the [required tools](https://github.com/NyxAidios/AWS-Connect/wiki/Installation#prerequisites) before configuring
 profiles. Signing in only provides the permissions granted to your identity;
 it does not grant access to every app feature. See [AWS Permissions](AWS_PERMISSIONS.md)
 for the permissions and target-side setup needed by each action.

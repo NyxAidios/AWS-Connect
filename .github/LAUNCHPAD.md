@@ -2,8 +2,8 @@
 
 The test and stable PPAs each serve Ubuntu 24.04 LTS (`noble`), 26.04 LTS
 (`resolute`), and 26.10 (`stonking`). You do not need an Ubuntu machine for
-this setup. Launchpad builds the packages from signed source, not from the
-pre-built GitHub DEBs.
+this setup. Launchpad builds the DEBs from signed source; GitHub does not
+build or distribute the binaries.
 
 | Merge | Public PPA | GitHub environment |
 |---|---|---|
@@ -104,7 +104,7 @@ can upload to; the key itself is not restricted to one archive.
    publications for `noble`, `resolute`, and `stonking`, then test installation.
 1. Merge `test` to `main` when the test packages are ready. Verify the three
    publications in [AWS Connect](https://launchpad.net/~nyxaidios/+archive/ubuntu/aws-connect).
-   On Ubuntu, follow the [PPA installation steps](../INSTALLATION.md#ubuntu-ppa-repositories).
+   On Ubuntu, follow the [PPA installation steps](https://github.com/NyxAidios/AWS-Connect/wiki/Installation#ubuntu-ppa-repositories).
 
 If an upload is rejected, check Launchpad's email and package logs. After a
 settings or credential fix, rerun **all jobs**, not just the upload job:

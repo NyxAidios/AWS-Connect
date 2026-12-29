@@ -11,7 +11,6 @@ on:
       - '!.gitignore'
       - '!.git/**'
       - 'README.md'
-      - 'INSTALLATION.md'
       - 'CONFIGURATION.md'
       - 'AWS_PERMISSIONS.md'
       - 'LICENSE.md'
@@ -36,7 +35,7 @@ jobs:
        (needs.release-merge.result == 'success' && needs.release-merge.outputs.pr-number != ''))
     runs-on: ubuntu-latest
     outputs:
-      copr_source_url: ${{ steps.create_release.outputs.copr_source_url }}
+      copr_source_sha: ${{ steps.download.outputs.copr_source_sha }}
 
     steps:
       - name: Checkout code
@@ -46,10 +45,7 @@ jobs:
         id: get_version
         run: |
           VERSION=$(grep '^Version:' aws-connect.spec | awk '{print $2}')
-          RELEASE=$(grep '^Release:' aws-connect.spec | awk '{print $2}' | cut -d'%' -f1)
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
-          echo "release=${RELEASE}" >> $GITHUB_OUTPUT
-          echo "Promoting version: ${VERSION}-${RELEASE}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Download packages from test pre-release
         id: download
@@ -60,97 +56,37 @@ jobs:
           VERSION="${{ steps.get_version.outputs.version }}"
 
           # Find the latest test release tag for this version
-          TEST_TAG=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-            | jq -r --arg prefix "v${VERSION}-test." \
-              '[.[][] | select(.prerelease and (.draft | not)) | select(.tag_name | startswith($prefix))] | max_by(.published_at).tag_name // empty')
-          if [ -z "$TEST_TAG" ]; then
+          TEST_RELEASE=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq -c --arg prefix "v${VERSION}-test." \
+              '[.[][] | select(.prerelease and (.draft | not)) | select(.tag_name | startswith($prefix))] | max_by(.published_at) // empty')
+          if [ -z "$TEST_RELEASE" ]; then
             echo "No test pre-release found for version ${VERSION}"
             exit 1
           fi
+          TEST_TAG=$(jq -r '.tag_name' <<< "$TEST_RELEASE")
           echo "test_tag=${TEST_TAG}" >> "$GITHUB_OUTPUT"
 
           mkdir ./packages
 
-          # Always download Win/Mac from the test pre-release
           echo "Downloading Win/Mac packages from test release: ${TEST_TAG}"
-          gh release download "${TEST_TAG}" --pattern "*.exe" --dir ./packages
-          gh release download "${TEST_TAG}" --pattern "*-macos.app.zip" --dir ./packages
+          gh release download "$TEST_TAG" --pattern '*.exe' --pattern '*-macos.app.zip' \
+            --pattern dep-versions.json --dir ./packages
 
-          gh release download "${TEST_TAG}" --pattern "dep-versions.json" --dir ./packages
-
-          python3 - "$VERSION" "$TEST_TAG" ./packages <<'PY'
-          import json
-          import os
-          import subprocess
-          import sys
-          from pathlib import Path
-
-          def release_metadata(tag, fields):
-              output = subprocess.check_output(["gh", "release", "view", tag, "--json", fields], encoding="utf-8")
-              try:
-                  return json.loads(output)
-              except json.JSONDecodeError as error:
-                  raise SystemExit(f"Cannot read release metadata for {tag}: {error}") from error
-
-          version, test_tag, destination = sys.argv[1:]
-          test_release = release_metadata(test_tag, "body,assets")
-          linux_tag = test_tag
-          linux_release = test_release
-          if "<!-- aws-connect: dependency-only -->" in (test_release["body"] or "").splitlines():
-              if any(asset["name"].endswith((".rpm", ".deb")) for asset in test_release["assets"]):
-                  raise SystemExit(f"Dependency-only test release {test_tag} unexpectedly contains Linux packages")
-              linux_tag = f"v{version}"
-              linux_release = release_metadata(linux_tag, "isDraft,isPrerelease,assets")
-              if linux_release["isDraft"] or linux_release["isPrerelease"]:
-                  raise SystemExit(f"Cannot carry forward Linux packages from an unpublished or test release: {linux_tag}")
-              print(f"Carrying forward Linux packages from stable release: {linux_tag}", flush=True)
-
-          patterns = (
-              f"aws-connect-{version}-*.fc44.noarch.rpm",
-              f"aws-connect-{version}-*.fc45.noarch.rpm",
-              f"aws-connect_{version}-*ubuntu2404_all.deb",
-              f"aws-connect_{version}-*ubuntu26_all.deb",
-          )
-          command = ["gh", "release", "download", linux_tag, "--dir", destination]
-          for pattern in patterns:
-              command.extend(("--pattern", pattern))
-          subprocess.run(command, check=True)
-
-          invalid = []
-          for pattern in patterns:
-              matches = list(Path(destination).glob(pattern))
-              if len(matches) != 1 or not matches[0].is_file() or not matches[0].stat().st_size:
-                  invalid.append(pattern)
-          if invalid:
-              raise SystemExit(f"{linux_tag}: expected exactly one nonempty Linux package per target; check {', '.join(invalid)}")
-
-          source_assets = [asset["name"] for asset in linux_release["assets"] if asset["name"].endswith(".src.rpm")]
-          if source_assets:
-              rpm44 = next(Path(destination).glob(patterns[0]))
-              source_name = rpm44.name.removesuffix(".noarch.rpm") + ".src.rpm"
-              if source_assets != [source_name]:
-                  raise SystemExit(f"{linux_tag}: expected a single source RPM matching {rpm44.name}")
-              subprocess.run(
-                  ["gh", "release", "download", linux_tag, "--dir", destination, "--pattern", source_name], check=True,
-              )
-              source = Path(destination) / source_name
-              if not source.is_file() or not source.stat().st_size:
-                  raise SystemExit(f"{linux_tag}: missing or empty source RPM: {source_name}")
-              if linux_tag == test_tag:
-                  with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-                      print(f"copr_source={source_name}", file=output)
-          else:
-              print(f"::notice::{linux_tag} has no source RPM. No new stable Copr build will be submitted.")
-          PY
-
-          echo "Downloaded packages:"
-          find ./packages -type f -exec ls -lh {} \;
+          DEPENDENCY_ONLY=$(jq -r '(.body // "") | split("\n") | index("<!-- aws-connect: dependency-only -->") != null' \
+            <<< "$TEST_RELEASE")
+          if [[ "$DEPENDENCY_ONLY" == 'false' ]]; then
+            SOURCE_SHA=$(jq -r '.target_commitish // ""' <<< "$TEST_RELEASE")
+            if [[ "$SOURCE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+              printf 'copr_source_sha=%s\n' "$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+            else
+              echo "::notice::$TEST_TAG has no exact source SHA. No stable Copr build will be submitted."
+            fi
+          fi
 
       - name: Create stable release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TEST_TAG: ${{ steps.download.outputs.test_tag }}
-          COPR_SOURCE: ${{ steps.download.outputs.copr_source }}
         run: |
           VERSION="${{ steps.get_version.outputs.version }}"
           TAG="v${VERSION}"
@@ -160,12 +96,13 @@ jobs:
               -e "s|{{REPO}}|${GITHUB_REPOSITORY}|g" \
               .github/release-notes/production.md > release-notes.md
 
-          # Find RPM and DEB files into arrays
-          mapfile -t RPM_FILES < <(find ./packages -name "*.noarch.rpm" -type f)
-          mapfile -t SRPM_FILES < <(find ./packages -name "*.src.rpm" -type f)
-          mapfile -t DEB_FILES < <(find ./packages -name "*.deb" -type f)
-          mapfile -t EXE_FILES < <(find ./packages -name "*.exe" -type f)
-          mapfile -t MAC_FILES < <(find ./packages -name "*-macos.app.zip" -type f)
+          shopt -s nullglob
+          EXE_FILES=(./packages/*.exe)
+          MAC_FILES=(./packages/*-macos.app.zip)
+          if [[ ${#EXE_FILES[@]} != 1 || ! -s ${EXE_FILES[0]} || ${#MAC_FILES[@]} != 1 || ! -s ${MAC_FILES[0]} ]]; then
+            echo "::error::Expected one nonempty Windows executable and one nonempty macOS app archive from $TEST_TAG."
+            exit 1
+          fi
           python3 .github/scripts/release_versions.py render \
             --manifest ./packages/dep-versions.json --tag "$TEST_TAG" --notes release-notes.md
 
@@ -181,12 +118,7 @@ jobs:
             --title "Release ${VERSION}" \
             --notes-file release-notes.md \
             --latest \
-            "${RPM_FILES[@]}" "${SRPM_FILES[@]}" "${DEB_FILES[@]}" "${EXE_FILES[@]}" "${MAC_FILES[@]}" ./packages/dep-versions.json
-
-          if [[ -n "$COPR_SOURCE" ]]; then
-            printf 'copr_source_url=%s/%s/releases/download/%s/%s\n' \
-              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$TAG" "$COPR_SOURCE" >> "$GITHUB_OUTPUT"
-          fi
+            "${EXE_FILES[0]}" "${MAC_FILES[0]}" ./packages/dep-versions.json
 
           echo "Release URL: $(gh release view ${TAG} --json url -q .url)"
         id: create_release
@@ -212,7 +144,7 @@ jobs:
               issue_number: Number(process.env.RELEASE_PR),
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: `✅ Production Release ${version} has been published!\n\n[View Release](https://github.com/${context.repo.owner}/${context.repo.repo}/releases/tag/${tag})\n\nThis release includes RPMs, DEBs, and desktop executables from the test pre-release.`
+              body: `✅ Production Release ${version} has been published!\n\n[View Release](https://github.com/${context.repo.owner}/${context.repo.repo}/releases/tag/${tag})\n\nThis release includes the Windows and macOS binaries from the test pre-release.`
             });
 
   build-copr-stable:
@@ -222,7 +154,7 @@ jobs:
       github.event_name == 'push' &&
       vars.COPR_ENABLED == 'true' &&
       needs.release-merge.outputs.pr-number != '' &&
-      needs.promote-packages.outputs.copr_source_url != ''
+      needs.promote-packages.outputs.copr_source_sha != ''
     environment: copr-stable
     runs-on: ubuntu-latest
     container: fedora:45
@@ -233,13 +165,25 @@ jobs:
       - name: Checkout the Copr build script
         uses: actions/checkout@v7
         with:
+          ref: ${{ needs.promote-packages.outputs.copr_source_sha }}
           persist-credentials: false
 
+      - name: Check for the Copr source recipe
+        id: recipe
+        run: |
+          if [ -f .copr/Makefile ]; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::This older test release predates the Copr source recipe."
+          fi
+
       - name: Install Copr CLI
+        if: steps.recipe.outputs.available == 'true'
         run: dnf install -y --setopt=install_weak_deps=False copr-cli
 
       - name: Build and publish in Copr
+        if: steps.recipe.outputs.available == 'true'
         env:
           COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
-          STABLE_SOURCE: ${{ needs.promote-packages.outputs.copr_source_url }}
+          COPR_SOURCE_SHA: ${{ needs.promote-packages.outputs.copr_source_sha }}
         run: bash .github/scripts/build-copr.sh

@@ -39,7 +39,7 @@ if not os.path.exists(icon_path):
     icon_path = None
 
 data_files = []
-for name in ("README.md", "INSTALLATION.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md"):
+for name in ("README.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md"):
     source = os.path.join(repo_root, name)
     if not os.path.isfile(source):
         raise FileNotFoundError(source)
