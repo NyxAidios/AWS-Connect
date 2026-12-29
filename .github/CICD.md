@@ -562,6 +562,9 @@ buildroot. It does not replace GitHub's RPMs or gate GitHub release publication.
 Open or unmerged PRs, forks, manual GitHub builds, dependency-only releases, and
 changes skipped by the release path filters do not publish to Copr. Older full
 releases without a source RPM can still be promoted but cannot seed stable Copr.
+The test and stable jobs declare their environments directly and share
+[`build-copr.sh`](scripts/build-copr.sh). Only the submission step reads the
+environment secret; the workflow does not inherit repository secrets.
 
 To set up or renew the integration:
 
@@ -580,9 +583,9 @@ To set up or renew the integration:
 1. Set the repository Actions variable `COPR_ENABLED` to `true` after both
    environments and secrets are ready. Remove the variable to pause Copr jobs
    without affecting GitHub releases. No repository webhook is needed.
-1. Merge a release-affecting PR to `test` and check **Build Fedora packages on
-   Copr** in the run and its linked Copr result. After promoting that release to
-   `main`, verify the stable Copr build separately. Follow the [Fedora installation
+1. Merge a release-affecting PR to `test` and check **build-copr-test** in the
+   package build and its linked Copr result. After promoting that release to
+   `main`, verify **build-copr-stable** separately. Follow the [Fedora installation
    steps](../INSTALLATION.md#fedora-copr-repositories) once the build succeeds.
 
 ### 4. Weekly Dependency Build (`.github/workflows/weekly-dependency-build.yml`)

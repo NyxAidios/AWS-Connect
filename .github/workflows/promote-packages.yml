@@ -218,12 +218,28 @@ jobs:
   build-copr-stable:
     needs: [release-merge, promote-packages]
     if: >-
+      github.repository == 'NyxAidios/AWS-Connect' &&
       github.event_name == 'push' &&
       vars.COPR_ENABLED == 'true' &&
       needs.release-merge.outputs.pr-number != '' &&
       needs.promote-packages.outputs.copr_source_url != ''
-    permissions: {}
-    uses: ./.github/workflows/build-copr.yml
-    with:
-      release-pr: ${{ needs.release-merge.outputs.pr-number }}
-      source-url: ${{ needs.promote-packages.outputs.copr_source_url }}
+    environment: copr-stable
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the Copr build script
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Copr CLI
+        run: dnf install -y --setopt=install_weak_deps=False copr-cli
+
+      - name: Build and publish in Copr
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+          STABLE_SOURCE: ${{ needs.promote-packages.outputs.copr_source_url }}
+        run: bash .github/scripts/build-copr.sh
