@@ -246,6 +246,7 @@ sudo apt install ./aws-connect_0.2.18-1ubuntu2404_all.deb
 Follow the [GitHub setup steps](CICD.md#setting-up-github-for-this-repository) to
 publish the branches, configure Actions and branch rules, and verify the first
 release through `dev` -> `test` -> `main`.
+For Ubuntu APT repositories, see the [Launchpad setup guide](LAUNCHPAD.md).
 
 ## Maintenance
 

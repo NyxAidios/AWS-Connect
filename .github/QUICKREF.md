@@ -117,6 +117,7 @@ For a new GitHub repository, follow the [repository setup steps](CICD.md#setting
 | **promote-packages.yml** | Merge `test` to `main`, or manual dispatch on `main` | Create release, attach packages |
 | **sync-branches.yml** | Merge `dev` to `test` or `test` to `main` | Merge release branch changes back downstream |
 | **weekly-dependency-build.yml** | Schedule or manual dispatch | Check dependencies and build Windows/macOS when a same-version stable release exists |
+| **publish-ppa.yml** | Release PR merge to `test`/`main`, or manual source preparation | Prepare and optionally submit [Ubuntu PPA source packages](LAUNCHPAD.md) |
 
 ## RPM Package Names
 
