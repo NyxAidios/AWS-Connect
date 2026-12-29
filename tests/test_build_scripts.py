@@ -1,4 +1,5 @@
 import ast
+import hashlib
 import importlib.util
 import json
 import re
@@ -42,6 +43,7 @@ class BuildScriptTests(unittest.TestCase):
         self.inject = load_script("inject_build_number")
         self.dependencies = load_script("check_dependency_versions")
         self.versions = load_script("release_versions")
+        self.promotion = load_script("promote_desktop")
 
     def _help_build_command(self, source_root=ROOT):
         from setuptools import Distribution
@@ -73,8 +75,11 @@ class BuildScriptTests(unittest.TestCase):
                 access = "read" if name == "build-packages" else "write"
                 self.assertRegex(permissions, rf"(?m)^  contents: {access}$")
                 if name == "build-packages":
-                    release = workflow.split("\n  create-test-release:\n", 1)[1]
-                    self.assertIn("permissions:\n      contents: write\n      pull-requests: write", release)
+                    for target in ("windows", "macos"):
+                        release = re.search(
+                            rf"(?ms)^  create-{target}-test-release:\n.*?(?=^  \S|\Z)", workflow
+                        ).group()
+                        self.assertIn("permissions:\n      contents: write\n      pull-requests: write", release)
                 if name == "weekly-dependency-build":
                     self.assertRegex(permissions, r"(?m)^  issues: write$")
 
@@ -153,15 +158,25 @@ class BuildScriptTests(unittest.TestCase):
                     }
                 )
             with self.subTest(event=event, scheduled=scheduled):
-                expected = {"prepare", "build-windows", "build-macos", "create-test-release"}
+                expected = {
+                    "prepare",
+                    "build-windows",
+                    "build-macos",
+                    "create-windows-test-release",
+                    "create-macos-test-release",
+                }
                 if not scheduled:
                     expected.update({"release-merge", "build-copr-test"})
                     self.assertFalse(enabled("build-copr-test", {**values, "vars.COPR_ENABLED": ""}))
                 self.assertEqual({name for name in jobs if enabled(name, values)}, expected)
-                for name in ("prepare", "build-windows", "build-macos"):
+                for platform, other in (("windows", "macos"), ("macos", "windows")):
+                    publish = f"create-{platform}-test-release"
+                    self.assertIn(f"needs: [prepare, build-{platform}]", jobs[publish])
                     for result in ("failure", "cancelled", "skipped", ""):
-                        with self.subTest(job=name, result=result):
-                            self.assertFalse(enabled("create-test-release", {**values, f"needs.{name}.result": result}))
+                        with self.subTest(platform=platform, result=result):
+                            self.assertFalse(enabled(publish, {**values, f"needs.build-{platform}.result": result}))
+                            self.assertFalse(enabled(publish, {**values, "needs.prepare.result": result}))
+                            self.assertTrue(enabled(publish, {**values, f"needs.build-{other}.result": result}))
 
         for number, result in (("", "success"), ("", "skipped"), ("12", "failure"), ("12", "cancelled")):
             values = {
@@ -691,8 +706,7 @@ class BuildScriptTests(unittest.TestCase):
         self.assertIn('--commit "$source_sha" --spec aws-connect.spec --method make_srpm', script)
         self.assertIn("COPR_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}", build)
         self.assertIn("COPR_SOURCE_SHA: ${{ needs.promote-packages.outputs.copr_source_sha }}", promotion)
-        self.assertIn(".target_commitish", promotion)
-        self.assertIn("[[ \"$DEPENDENCY_ONLY\" == 'false' ]]", promotion)
+        self.assertIn("copr_source_sha: ${{ steps.promote.outputs.copr_source_sha }}", promotion)
         self.assertTrue((ROOT / ".copr/Makefile").is_file())
         self.assertIn("include .copr/Makefile", (ROOT / "MANIFEST.in").read_text(encoding="utf-8"))
 
@@ -1052,57 +1066,148 @@ class BuildScriptTests(unittest.TestCase):
         self.assertIn("python3 -m pytest tests", (ROOT / "debian/rules").read_text(encoding="utf-8"))
 
     def test_promotion_release_selection_separates_gh_slurp_from_jq(self):
-        workflow = (ROOT / ".github/workflows/promote-packages.yml").read_text(encoding="utf-8")
-        step = workflow.split("- name: Download packages from test pre-release", 1)[1].split("\n      - name:", 1)[0]
-        selection = (
-            step.split("TEST_RELEASE=$(", 1)[1].split('\n          if [ -z "$TEST_RELEASE" ]; then', 1)[0].strip()
-        )
-        self.assertTrue(selection.endswith(")"))
-        lexer = shlex.shlex(selection[:-1].replace("\\\n", " "), posix=True, punctuation_chars="|")
-        lexer.whitespace_split = True
-        tokens = list(lexer)
-        separator = tokens.index("|") if "|" in tokens else len(tokens)
-        api = tokens[:separator]
+        released = {"tag_name": "v0.4.53-test.1-windows", "published_at": "2026-12-29T22:00:00Z"}
+        pages = [[{"draft": True, **released}], [released]]
+        with patch.object(self.versions.subprocess, "run", return_value=Mock(stdout=json.dumps(pages))) as run:
+            self.assertEqual(self.versions.published_releases("owner/repo"), [released])
+        api = run.call_args.args[0]
         self.assertEqual(api[:2], ["gh", "api"])
         self.assertIn("--paginate", api)
         self.assertIn("--slurp", api)
         for option in ("--jq", "-q", "--template", "-t"):
             self.assertNotIn(option, api, "gh api rejects output formatting combined with --slurp")
-        self.assertLess(separator, len(tokens))
-        query = tokens[separator + 1 :]
-        self.assertEqual(query[0], "jq")
-        self.assertIn("-c", query)
-        self.assertIn("--arg", query)
-        self.assertIn("v${VERSION}-test.", query)
-        self.assertIn("select(.prerelease and (.draft | not))", query[-1])
-        self.assertIn("startswith($prefix)", query[-1])
-        self.assertIn("max_by(.published_at) // empty", query[-1])
-        self.assertIn("set -o pipefail", step)
 
-    def test_github_releases_only_attach_desktop_binaries_and_the_manifest(self):
-        build = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
-        promotion = (ROOT / ".github/workflows/promote-packages.yml").read_text(encoding="utf-8")
-        for workflow in (build, promotion):
-            self.assertNotRegex(workflow, r"\brpmbuild\b|\bfpm\b")
-            invocation = re.search(r"(?m)^          gh release create .*$", workflow.replace("\\\n", " ")).group()
-            tokens = shlex.split(invocation)
-            self.assertEqual(
-                tokens[-3:],
-                [
-                    "${EXE_FILES[0]}",
-                    "${MAC_FILES[0]}",
-                    "./packages/dep-versions.json" if workflow == promotion else "dep-versions.json",
-                ],
+    def test_github_release_appends_desktop_builds_without_moving_old_downloads(self):
+        windows = "aws-connect-0.4.53-1-windows11.exe"
+        windows_new = "aws-connect-0.4.53-2-windows11.exe"
+        macos = "aws-connect-0.4.53-1-macos.app.zip"
+        version = "0.4.53"
+        source = "a" * 40
+        main_sha = "b" * 40
+        stable = {"tag_name": f"v{version}", "published_at": "2026-12-29T22:00:00Z", "assets": []}
+        releases = []
+        test_assets = {}
+        stable_assets = {}
+        versions = {name: "1.0" for name in self.versions.COMPONENTS}
+
+        def prerelease(target, build, binary, sha=source, dependency_only=False):
+            tag = f"v{version}-test.{build}-{target}"
+            manifest = {
+                "schema_version": 1,
+                "build_tag": tag,
+                "platforms": {target: versions},
+                "baseline": {"tag": None, "platforms": {}},
+            }
+            assets = {
+                binary: binary.encode("ascii"),
+                "dep-versions.json": json.dumps(manifest).encode("utf-8"),
+                "unrelated.rpm": b"not published by GitHub",
+            }
+            test_assets[tag] = assets
+            releases.append(
+                {
+                    "tag_name": tag,
+                    "published_at": f"2026-12-29T22:0{build}:00Z",
+                    "prerelease": True,
+                    "target_commitish": sha,
+                    "body": self.promotion.DEPENDENCY_ONLY if dependency_only else "",
+                    "assets": [{"name": name} for name in assets],
+                }
             )
-        download = re.search(r'gh release download "\$TEST_TAG" .*', promotion.replace("\\\n", " ")).group()
-        tokens = shlex.split(download)
-        self.assertEqual(
-            [tokens[index + 1] for index, option in enumerate(tokens) if option == "--pattern"],
-            ["*.exe", "*-macos.app.zip", "dep-versions.json"],
-        )
+            return assets
+
+        def gh(repository, verb, tag, *arguments):
+            self.assertEqual(repository, "owner/repo")
+            if verb == "download":
+                dest = Path(arguments[arguments.index("--dir") + 1])
+                patterns = [arguments[index + 1] for index, value in enumerate(arguments) if value == "--pattern"]
+                for name in patterns:
+                    (dest / name).write_bytes(test_assets[tag][name])
+                return
+            if verb == "delete":
+                self.assertIn(tag, test_assets)
+                releases[:] = [release for release in releases if release["tag_name"] != tag]
+                return
+            self.assertEqual(tag, stable["tag_name"])
+            self.assertNotIn("--clobber", arguments)
+            if verb == "create":
+                self.assertNotIn(stable, releases)
+                releases.append(stable)
+            if verb in ("create", "upload"):
+                for path in (Path(value) for value in arguments if value.endswith((".exe", ".zip", ".json"))):
+                    self.assertNotIn(path.name, stable_assets)
+                    stable_assets[path.name] = path.read_bytes()
+                    stable["assets"].append(
+                        {"name": path.name, "digest": "sha256:" + hashlib.sha256(stable_assets[path.name]).hexdigest()}
+                    )
+            if verb in ("create", "edit"):
+                stable["body"] = Path(arguments[arguments.index("--notes-file") + 1]).read_text(encoding="utf-8")
+
+        with (
+            patch.object(self.promotion, "published_releases", side_effect=lambda repo: list(releases)),
+            patch.object(self.promotion, "gh", side_effect=gh) as commands,
+            patch.object(
+                self.promotion.subprocess,
+                "run",
+                side_effect=lambda command, **_: Mock(returncode=int(command[3] != source)),
+            ),
+        ):
+            expected_windows = prerelease("windows", 1, windows)
+            prerelease("macos", 3, "aws-connect-0.4.53-3-macos.app.zip", sha="c" * 40)
+            url, copr_source = self.promotion.promote("owner/repo", version, main_sha, "# Release")
+            self.assertEqual(url, "https://github.com/owner/repo/releases/tag/v0.4.53")
+            self.assertEqual(copr_source, source)
+            self.assertEqual(
+                stable_assets,
+                {
+                    windows: expected_windows[windows],
+                    "dep-versions-windows.1.json": expected_windows["dep-versions.json"],
+                },
+            )
+            expected_macos = prerelease("macos", 1, macos)
+            expected_rebuild = prerelease("windows", 2, windows_new, dependency_only=True)
+            self.promotion.promote("owner/repo", version, main_sha, "# Release")
+            self.assertEqual(stable_assets[windows], expected_windows[windows])
+            self.assertEqual(stable_assets[windows_new], expected_rebuild[windows_new])
+            self.assertEqual(stable_assets[macos], expected_macos[macos])
+            self.assertEqual(stable_assets["dep-versions-macos.1.json"], expected_macos["dep-versions.json"])
+            self.assertEqual(sum(call.args[1] == "create" for call in commands.call_args_list), 1)
+
+            prerelease("windows", 4, "aws-connect-0.4.53-4-windows11.exe", dependency_only=True)
+            _, copr_source = self.promotion.promote("owner/repo", version, main_sha, "# Release")
+            self.assertEqual(copr_source, "")
+
+            mismatch = prerelease("windows", 1, windows)
+            mismatch[windows] = b"different contents with the same name"
+            before = dict(stable_assets)
+            with self.assertRaisesRegex(ValueError, "Refusing to replace published asset"):
+                self.promotion.promote("owner/repo", version, main_sha, "# Release")
+            self.assertEqual(stable_assets, before)
+
+    def test_promotion_does_not_publish_without_matching_build_metadata(self):
+        version = "0.4.53"
+        source = "a" * 40
+        releases = [
+            {
+                "tag_name": f"v{version}-test.1-windows",
+                "target_commitish": source,
+                "prerelease": True,
+                "published_at": "2026-12-29T22:00:00Z",
+                "assets": [{"name": f"aws-connect-{version}-1-windows11.exe"}],
+            }
+        ]
+        with (
+            patch.object(self.promotion, "published_releases", return_value=releases),
+            patch.object(self.promotion.subprocess, "run", return_value=Mock(returncode=0)),
+            patch.object(self.promotion, "gh") as gh,
+            self.assertRaisesRegex(ValueError, "dep-versions.json"),
+        ):
+            self.promotion.promote("owner/repo", version, source, "# Release")
+        gh.assert_not_called()
 
     def test_release_workflows_require_captured_metadata(self):
         build = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
+        publish = (ROOT / ".github/workflows/publish-desktop-test.yml").read_text(encoding="utf-8")
         promotion = (ROOT / ".github/workflows/promote-packages.yml").read_text(encoding="utf-8")
         weekly = (ROOT / ".github/workflows/weekly-dependency-build.yml").read_text(encoding="utf-8")
         for platform in ("windows", "macos"):
@@ -1113,26 +1218,20 @@ class BuildScriptTests(unittest.TestCase):
             artifact = job.split(f"- name: Upload {'Windows' if platform == 'windows' else 'macOS'} artifact", 1)[1]
             self.assertIn(f"component-versions-{platform}.json", artifact)
             self.assertIn("if-no-files-found: error", artifact)
-        self.assertEqual(build.count("ref: ${{ needs.prepare.outputs.source_sha }}"), 4)
+        self.assertEqual(build.count("ref: ${{ needs.prepare.outputs.source_sha }}"), 3)
+        self.assertIn("ref: ${{ inputs.source-sha }}", publish)
         self.assertIn('--baseline-tag "$BASELINE_TAG"', build)
         self.assertIn("name: release-baseline", build)
-        release = build.split("- name: Publish desktop test release", 1)[1]
+        release = publish.split("- name: Publish desktop test release", 1)[1]
         self.assertIn("release_versions.py assemble", release)
         self.assertIn("release_versions.py render", release)
-        self.assertIn('"${MAC_FILES[0]}" dep-versions.json', release)
+        self.assertIn('"$binary" dep-versions.json', release)
         self.assertNotIn("VERSION_REPORT", build)
         self.assertIn("baseline_tag: ${{ needs.check-dependencies.outputs.baseline_tag }}", weekly)
         self.assertIn("ref: ${{ needs.check-dependencies.outputs.source_sha }}", weekly)
         self.assertNotIn("save-dep-versions:", weekly)
         self.assertNotIn("gh release upload", weekly)
-        download = next(line for line in promotion.splitlines() if "--pattern dep-versions.json" in line)
-        self.assertNotIn("|| true", download)
-        self.assertNotIn("2>/dev/null", download)
-        self.assertLess(promotion.index("release_versions.py render"), promotion.index("gh release delete"))
-        self.assertIn('--tag "$TEST_TAG"', promotion)
-        cleanup = promotion.split("- name: Delete test pre-release", 1)[1]
-        self.assertIn('gh release delete "$TEST_TAG" --yes --cleanup-tag', cleanup)
-        self.assertNotIn("gh release list", cleanup)
+        self.assertIn('python3 .github/scripts/promote_desktop.py --version "$VERSION"', promotion)
         self.assertIn(
             "include .github/scripts/release_versions.py",
             (ROOT / "MANIFEST.in").read_text(encoding="utf-8"),
@@ -1262,6 +1361,63 @@ class BuildScriptTests(unittest.TestCase):
         self.assertIn("deps_changed=true", output.read_text(encoding="utf-8"))
         self.assertIn("| botocore | 1.0 | 2.0 | 1.0 | Yes |", output.read_text(encoding="utf-8"))
         self.assertEqual(json.loads(cache.read_text(encoding="utf-8")), baseline)
+
+    def test_dependency_baseline_restores_independently_published_builds(self):
+        windows_tag = "v0.4.53-test.11-windows"
+        macos_tag = "v0.4.53"
+        windows_release = {
+            "tag_name": windows_tag,
+            "published_at": "2026-12-29T22:10:00Z",
+            "assets": [{"name": "dep-versions.json"}],
+        }
+        macos_release = {
+            "tag_name": macos_tag,
+            "published_at": "2026-12-29T22:00:00Z",
+            "assets": [{"name": "dep-versions-macos.10.json"}, {"name": "dep-versions-macos.2.json"}],
+        }
+        windows = {name: "1.0" for name in self.versions.COMPONENTS}
+        macos = {name: "2.0" for name in self.versions.COMPONENTS}
+
+        def gh(command, **_):
+            if command[:2] == ["gh", "api"]:
+                return Mock(stdout=json.dumps([[macos_release, windows_release]]))
+            name = command[command.index("--pattern") + 1]
+            if command[3] == windows_tag:
+                self.assertEqual(name, "dep-versions.json")
+                tag, platforms = windows_tag, {"windows": windows}
+            else:
+                self.assertEqual(command[3], macos_tag)
+                self.assertEqual(name, "dep-versions-macos.10.json")
+                tag, platforms = f"{macos_tag}-test.10-macos", {"macos": macos}
+            return Mock(
+                stdout=json.dumps(
+                    {
+                        "schema_version": 1,
+                        "build_tag": tag,
+                        "platforms": platforms,
+                        "baseline": {"tag": None, "platforms": {}},
+                    }
+                )
+            )
+
+        cache = self.root / "baseline.json"
+        with (
+            patch.object(self.dependencies, "CACHE_FILE", str(cache)),
+            patch.dict(
+                self.dependencies.os.environ,
+                {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_OUTPUT": str(self.root / "out")},
+            ),
+            patch.object(self.dependencies.subprocess, "run", side_effect=gh),
+        ):
+            self.dependencies.restore_baseline()
+        self.assertEqual(
+            json.loads(cache.read_text(encoding="utf-8")),
+            {
+                "tag": windows_tag,
+                "platforms": {"windows": windows, "macos": macos},
+                "platform_tags": {"macos": macos_tag},
+            },
+        )
 
     def test_dependency_baseline_invalid_metadata_and_github_failure(self):
         cache = self.root / "baseline.json"

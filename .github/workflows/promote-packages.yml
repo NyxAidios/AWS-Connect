@@ -34,117 +34,38 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
        (needs.release-merge.result == 'success' && needs.release-merge.outputs.pr-number != ''))
     runs-on: ubuntu-latest
+    concurrency: stable-desktop-release
     outputs:
-      copr_source_sha: ${{ steps.download.outputs.copr_source_sha }}
+      copr_source_sha: ${{ steps.promote.outputs.copr_source_sha }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      - name: Get version info
-        id: get_version
-        run: |
-          VERSION=$(grep '^Version:' aws-connect.spec | awk '{print $2}')
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-
-      - name: Download packages from test pre-release
-        id: download
+      - name: Promote available desktop packages
+        id: promote
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -o pipefail
-          VERSION="${{ steps.get_version.outputs.version }}"
-
-          # Find the latest test release tag for this version
-          TEST_RELEASE=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-            | jq -c --arg prefix "v${VERSION}-test." \
-              '[.[][] | select(.prerelease and (.draft | not)) | select(.tag_name | startswith($prefix))] | max_by(.published_at) // empty')
-          if [ -z "$TEST_RELEASE" ]; then
-            echo "No test pre-release found for version ${VERSION}"
-            exit 1
-          fi
-          TEST_TAG=$(jq -r '.tag_name' <<< "$TEST_RELEASE")
-          echo "test_tag=${TEST_TAG}" >> "$GITHUB_OUTPUT"
-
-          mkdir ./packages
-
-          echo "Downloading Win/Mac packages from test release: ${TEST_TAG}"
-          gh release download "$TEST_TAG" --pattern '*.exe' --pattern '*-macos.app.zip' \
-            --pattern dep-versions.json --dir ./packages
-
-          DEPENDENCY_ONLY=$(jq -r '(.body // "") | split("\n") | index("<!-- aws-connect: dependency-only -->") != null' \
-            <<< "$TEST_RELEASE")
-          if [[ "$DEPENDENCY_ONLY" == 'false' ]]; then
-            SOURCE_SHA=$(jq -r '.target_commitish // ""' <<< "$TEST_RELEASE")
-            if [[ "$SOURCE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
-              printf 'copr_source_sha=%s\n' "$SOURCE_SHA" >> "$GITHUB_OUTPUT"
-            else
-              echo "::notice::$TEST_TAG has no exact source SHA. No stable Copr build will be submitted."
-            fi
-          fi
-
-      - name: Create stable release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TEST_TAG: ${{ steps.download.outputs.test_tag }}
-        run: |
-          VERSION="${{ steps.get_version.outputs.version }}"
-          TAG="v${VERSION}"
-
-            # Create release notes
-            sed -e "s/{{VERSION}}/${VERSION}/g" \
-              -e "s|{{REPO}}|${GITHUB_REPOSITORY}|g" \
-              .github/release-notes/production.md > release-notes.md
-
-          shopt -s nullglob
-          EXE_FILES=(./packages/*.exe)
-          MAC_FILES=(./packages/*-macos.app.zip)
-          if [[ ${#EXE_FILES[@]} != 1 || ! -s ${EXE_FILES[0]} || ${#MAC_FILES[@]} != 1 || ! -s ${MAC_FILES[0]} ]]; then
-            echo "::error::Expected one nonempty Windows executable and one nonempty macOS app archive from $TEST_TAG."
-            exit 1
-          fi
-          python3 .github/scripts/release_versions.py render \
-            --manifest ./packages/dep-versions.json --tag "$TEST_TAG" --notes release-notes.md
-
-          # Delete existing stable release if present (rebuild scenario)
-          if gh release view "${TAG}" &>/dev/null; then
-            echo "Deleting existing release: ${TAG}"
-            gh release delete "${TAG}" --yes --cleanup-tag
-          fi
-
-          # Create stable release (NOT a pre-release)
-          gh release create "${TAG}" \
-            --target "$GITHUB_SHA" \
-            --title "Release ${VERSION}" \
-            --notes-file release-notes.md \
-            --latest \
-            "${EXE_FILES[0]}" "${MAC_FILES[0]}" ./packages/dep-versions.json
-
-          echo "Release URL: $(gh release view ${TAG} --json url -q .url)"
-        id: create_release
-
-      - name: Delete test pre-release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TEST_TAG: ${{ steps.download.outputs.test_tag }}
-        run: gh release delete "$TEST_TAG" --yes --cleanup-tag
+          VERSION=$(awk '/^Version:/ {print $2}' aws-connect.spec)
+          python3 .github/scripts/promote_desktop.py --version "$VERSION"
 
       - name: Comment on PR with release info
-        if: needs.release-merge.outputs.pr-number != ''
+        if: needs.release-merge.outputs.pr-number != '' && steps.promote.outputs.url != ''
         continue-on-error: true
         uses: actions/github-script@v9
         env:
           RELEASE_PR: ${{ needs.release-merge.outputs.pr-number }}
+          RELEASE_URL: ${{ steps.promote.outputs.url }}
         with:
           script: |
-            const version = '${{ steps.get_version.outputs.version }}';
-            const tag = `v${version}`;
-
             await github.rest.issues.createComment({
               issue_number: Number(process.env.RELEASE_PR),
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: `✅ Production Release ${version} has been published!\n\n[View Release](https://github.com/${context.repo.owner}/${context.repo.repo}/releases/tag/${tag})\n\nThis release includes the Windows and macOS binaries from the test pre-release.`
+              body: `Published the tested desktop packages that were ready. [View the production release](${process.env.RELEASE_URL}).`
             });
 
   build-copr-stable:

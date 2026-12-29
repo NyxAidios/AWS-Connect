@@ -75,7 +75,7 @@ git checkout dev
 git pull --ff-only origin dev
 ```
 **Create PR:** `dev` → `test`
-**On merge:** GitHub builds the Windows executable and macOS app; Copr and Launchpad build the test Linux packages.
+**On merge:** GitHub publishes Windows and macOS test packages independently; Copr and Launchpad build the test Linux packages.
 
 ### Testing → Production
 ```bash
@@ -83,7 +83,9 @@ git checkout test
 git pull --ff-only origin test
 ```
 **Create PR:** `test` → `main`
-**On merge:** GitHub promotes Windows and macOS binaries. Linux publishes to the stable Copr and Launchpad channels.
+**On merge:** GitHub promotes available desktop packages to the same versioned release.
+Rerun promotion on `main` to add a later build without replacing existing downloads.
+Linux publishes to the stable Copr and Launchpad channels.
 
 ## Helper Commands
 
