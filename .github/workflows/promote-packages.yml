@@ -2,10 +2,9 @@ name: Promote and Release Packages
 
 on:
   workflow_dispatch:
-  pull_request:
+  push:
     branches:
       - main
-    types: [closed]
     paths:
       - '**'
       - '!.github/**'
@@ -22,12 +21,19 @@ permissions:
   pull-requests: write
 
 jobs:
+  release-merge:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/verify-release-merge.yml
+
   promote-packages:
+    needs: release-merge
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.pull_request.merged == true &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.head.ref == 'test')
+      !cancelled() &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (needs.release-merge.result == 'success' && needs.release-merge.outputs.pr-number != ''))
     runs-on: ubuntu-latest
     outputs:
       copr_source_url: ${{ steps.create_release.outputs.copr_source_url }}
@@ -192,28 +198,32 @@ jobs:
         run: gh release delete "$TEST_TAG" --yes --cleanup-tag
 
       - name: Comment on PR with release info
-        if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false
+        if: needs.release-merge.outputs.pr-number != ''
         continue-on-error: true
         uses: actions/github-script@v9
+        env:
+          RELEASE_PR: ${{ needs.release-merge.outputs.pr-number }}
         with:
           script: |
             const version = '${{ steps.get_version.outputs.version }}';
             const tag = `v${version}`;
 
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
+            await github.rest.issues.createComment({
+              issue_number: Number(process.env.RELEASE_PR),
               owner: context.repo.owner,
               repo: context.repo.repo,
               body: `✅ Production Release ${version} has been published!\n\n[View Release](https://github.com/${context.repo.owner}/${context.repo.repo}/releases/tag/${tag})\n\nThis release includes RPMs, DEBs, and desktop executables from the test pre-release.`
             });
 
   build-copr-stable:
-    needs: promote-packages
+    needs: [release-merge, promote-packages]
     if: >-
-      github.event_name == 'pull_request' &&
+      github.event_name == 'push' &&
       vars.COPR_ENABLED == 'true' &&
+      needs.release-merge.outputs.pr-number != '' &&
       needs.promote-packages.outputs.copr_source_url != ''
     permissions: {}
     uses: ./.github/workflows/build-copr.yml
     with:
+      release-pr: ${{ needs.release-merge.outputs.pr-number }}
       source-url: ${{ needs.promote-packages.outputs.copr_source_url }}

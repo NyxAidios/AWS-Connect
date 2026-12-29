@@ -789,6 +789,10 @@ See [CICD.md](CICD.md). Key rules:
   `test` builds packages; `main` promotes the tested pre‑release to a stable
   release. Back-merges use `GITHUB_TOKEN` unless a repository-scoped GitHub App
   is configured for a branch ruleset bypass.
+- Use [the shared release merge check](workflows/verify-release-merge.yml) on
+  pushes to `test` and `main`. Require the exact merge SHA and same-repository
+  source and target branches; use its PR number for comments. Keep Copr/PPA
+  environment rules branch-only, with no `refs/pull/*/merge` allowance.
 - Manual `build-packages.yml` dispatches accept any selected branch or source
   `ref`, resolved once to a shared checkout SHA. Default to Windows/macOS;
   allow either platform alone or all packages. Keep these builds artifact-only:

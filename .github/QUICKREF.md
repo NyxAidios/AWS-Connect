@@ -113,12 +113,12 @@ For a new GitHub repository, follow the [repository setup steps](CICD.md#setting
 | **auto-bump-dev.yml** | Eligible push to `dev` | Increment patch or normalize a new release series to `.0` |
 | **validate-pr.yml** | PR to dev/test/main | Enforce branch flow; on PRs to `dev` or `test`, review dependency changes and run Python checks for source changes |
 | **lint-workflows.yml** | Workflow changes in PRs to `dev` or `test` | Check workflow syntax and expressions with `actionlint` |
-| **build-packages.yml** | Merge `dev` to `test`, or manual dispatch on any branch | Publish test packages, or download-only branch builds |
-| **promote-packages.yml** | Merge `test` to `main`, or manual dispatch on `main` | Create release, attach packages |
+| **build-packages.yml** | Verified `dev` → `test` merge push, or manual dispatch | Publish test packages, or download-only branch builds |
+| **promote-packages.yml** | Verified `test` → `main` merge push, or manual dispatch on `main` | Create release, attach packages |
 | **build-copr.yml** | Called after qualifying merges to `test` or `main` | Rebuild the tested Fedora SRPM in the matching [Copr channel](CICD.md#publishing-fedora-packages-with-copr) |
 | **sync-branches.yml** | Merge `dev` to `test` or `test` to `main` | Merge release branch changes back downstream |
 | **weekly-dependency-build.yml** | Schedule or manual dispatch | Check dependencies and build Windows/macOS when a same-version stable release exists |
-| **publish-ppa.yml** | Release PR merge to `test`/`main`, or manual source preparation | Prepare and optionally submit [Ubuntu PPA source packages](LAUNCHPAD.md) |
+| **publish-ppa.yml** | Verified merge push to `test`/`main`, or manual source preparation | Prepare and optionally submit [Ubuntu PPA source packages](LAUNCHPAD.md) |
 
 ## RPM Package Names
 

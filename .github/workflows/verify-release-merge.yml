@@ -1,0 +1,65 @@
+name: Verify release branch merge
+
+on:
+  workflow_call:
+    outputs:
+      pr-number:
+        description: The same-repository release PR that merged this exact commit, if any
+        value: ${{ jobs.verify.outputs.pr-number }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  verify:
+    if: github.event_name == 'push' && !github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-latest
+    outputs:
+      pr-number: ${{ steps.merge.outputs.pr-number }}
+    steps:
+      - name: Confirm the pushed commit is the release PR merge
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          base = os.environ["GITHUB_REF_NAME"]
+          head = {"test": "dev", "main": "test"}.get(base)
+          if head is None:
+              raise SystemExit(f"Not a release branch: {base}")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+          result = subprocess.check_output(
+              ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/commits/{sha}/pulls?per_page=100"],
+              encoding="utf-8",
+          )
+          try:
+              pages = json.loads(result)
+          except json.JSONDecodeError as error:
+              raise SystemExit(f"Cannot read the release PR list: {error}") from error
+          if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
+              raise SystemExit("Unexpected GitHub release PR response")
+
+          matches = {
+              pr["number"] for page in pages for pr in page
+              if pr["state"] == "closed" and pr["merged_at"] and pr["merge_commit_sha"] == sha
+              and pr["base"]["ref"] == base and (pr["base"]["repo"] or {}).get("full_name") == repo
+              and pr["head"]["ref"] == head and (pr["head"]["repo"] or {}).get("full_name") == repo
+          }
+          if not matches:
+              print(f"No same-repository {head} -> {base} PR merged at {sha}; skipping release jobs.")
+          elif len(matches) != 1:
+              raise SystemExit(f"Ambiguous {head} -> {base} PR merge for {sha}")
+          else:
+              number = matches.pop()
+              if type(number) is not int or number < 1:
+                  raise SystemExit("Unexpected release PR number")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  print(f"pr-number={number}", file=output)
+              print(f"Verified {head} -> {base} PR #{number} at {sha}.")
+          PY
