@@ -12,8 +12,13 @@ import urllib.request
 from release_versions import (
     COMPONENTS,
     PLATFORMS,
+    SNAPSHOT,
+    TEST_TAG,
+    published_releases,
     read_json,
     read_json_file,
+    release_platforms,
+    release_snapshot,
     valid_platforms,
     valid_tag,
     validate_manifest,
@@ -43,18 +48,9 @@ def get_pypi_version(package):
 def restore_baseline(tag="latest"):
     repository = os.environ["GITHUB_REPOSITORY"]
     release = {}
+    releases = None
     if tag == "latest":
-        response = subprocess.run(
-            ["gh", "api", "--paginate", "--slurp", f"repos/{repository}/releases?per_page=100"],
-            check=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
-        pages = read_json(response.stdout, "GitHub release list")
-        if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
-            raise ValueError("Invalid GitHub release list")
-        releases = [item for page in pages for item in page if not item.get("draft") and item.get("published_at")]
+        releases = published_releases(repository)
         release = max(releases, key=lambda item: item["published_at"], default={})
         tag = release.get("tag_name", "none")
     elif tag != "none":
@@ -73,25 +69,63 @@ def restore_baseline(tag="latest"):
     if tag != "none" and not valid_tag(tag):
         raise ValueError(f"Invalid baseline release tag: {tag}")
     baseline = {"tag": None if tag == "none" else tag, "platforms": {}}
-    if any(asset.get("name") == "dep-versions.json" for asset in release.get("assets", [])):
-        response = subprocess.run(
-            ["gh", "release", "download", tag, "--pattern", "dep-versions.json", "--output", "-"],
-            check=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
-        try:
-            manifest = validate_manifest(read_json(response.stdout, f"{tag}/dep-versions.json"))
-            baseline["platforms"] = manifest["platforms"]
-        except ValueError as error:
-            logging.warning("No usable build-captured metadata for %s: %s", tag, error)
-    elif tag != "none":
-        logging.warning("Release %s has no dep-versions.json; previous versions are unavailable", tag)
+    if release:
+        restore_platform_baselines(baseline, release, releases, repository)
     write_json(CACHE_FILE, baseline)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"baseline_tag={tag}\n")
     print(f"Baseline release: {tag}")
+
+
+def restore_platform_baselines(baseline, release, releases, repository):
+    targets = release_platforms(release)
+    manifests = {}
+    for target in PLATFORMS:
+        selected = release
+        if target not in targets:
+            if not release.get("published_at"):
+                continue
+            if releases is None:
+                releases = published_releases(repository)
+            selected = max(
+                (
+                    candidate
+                    for candidate in releases
+                    if candidate["published_at"] <= release["published_at"] and target in release_platforms(candidate)
+                ),
+                key=lambda candidate: candidate["published_at"],
+                default=None,
+            )
+            if selected is None:
+                continue
+        tag = selected["tag_name"]
+        if not valid_tag(tag):
+            raise ValueError(f"Invalid baseline release tag: {tag}")
+        name = release_snapshot(selected, target)
+        if name is None:
+            logging.warning("Release %s has no dependency metadata for %s", tag, target)
+            continue
+        key = (tag, name)
+        if key not in manifests:
+            response = subprocess.run(
+                ["gh", "release", "download", tag, "--pattern", name, "--output", "-"],
+                check=True,
+                stdout=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+            )
+            manifests[key] = read_json(response.stdout, f"{tag}/{name}")
+        try:
+            manifest = validate_manifest(manifests[key], tag if TEST_TAG.fullmatch(tag) else None)
+            if snapshot := SNAPSHOT.fullmatch(name):
+                build_tag = f"{tag}-test.{snapshot[2]}"
+                if manifest["build_tag"] not in (build_tag, f"{build_tag}-{target}"):
+                    raise ValueError("Snapshot does not belong to this platform build")
+            baseline["platforms"][target] = manifest["platforms"][target]
+            if tag != baseline["tag"]:
+                baseline.setdefault("platform_tags", {})[target] = tag
+        except (KeyError, ValueError) as error:
+            logging.warning("No usable build-captured metadata for %s/%s: %s", tag, name, error)
 
 
 def main():
@@ -112,12 +146,21 @@ def main():
     current_versions[PYTHON_KEY] = platform.python_version()
     print(f"  {PYTHON_KEY}: {current_versions[PYTHON_KEY]}")
 
-    changed = not previous or any(
-        previous[target][key] != current_versions[key] for target in PLATFORMS for key in COMPONENTS
+    changed = any(
+        previous.get(target, {}).get(key) != current_versions[key] for target in PLATFORMS for key in COMPONENTS
     )
     baseline_tag = baseline.get("tag") if isinstance(baseline, dict) else None
+    platform_tags = baseline.get("platform_tags", {}) if isinstance(baseline, dict) else {}
+    if (
+        not isinstance(platform_tags, dict)
+        or not platform_tags.keys() <= set(PLATFORMS)
+        or not all(valid_tag(tag) for tag in platform_tags.values())
+    ):
+        logging.warning("Invalid platform tags in dependency baseline")
+        platform_tags = {}
     report_lines = [
         f"Baseline release: `{baseline_tag}`." if baseline_tag else "No previous published release.",
+        *(f"Previous {target} release: `{tag}`." for target, tag in platform_tags.items()),
         "",
         "| Package | Windows Previous | macOS Previous | Available | Changed |",
         "|---------|------------------|----------------|-----------|---------|",

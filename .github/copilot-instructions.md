@@ -822,9 +822,11 @@ See [CICD.md](CICD.md). Key rules:
   `issues: write`. Keep that grant in the weekly reusable-workflow caller too;
   retain its `issues: write` for failure notifications. Reusable workflows
   cannot elevate the caller's token permissions.
-- GitHub packages only the Windows `.exe` and macOS `.app` archive. Require one
-  nonempty binary per platform and the correct manifest before publishing or
-  replacing a release. Never attach Linux assets, including from older releases.
+- GitHub packages only the Windows `.exe` and macOS `.app` archive. Stage the
+  tested platforms independently; do not make one test publisher depend on the
+  other build. Require the exact nonempty binary and matching manifest before
+  promotion. Use one stable `vX.Y.Z` release with append-only downloads; never
+  replace or delete an installer referenced by a package manager.
 - Copr builds Fedora 44/45 x86_64 from the pinned release commit using
   `.copr/Makefile`; Launchpad builds Ubuntu 24.04, 26.04, and 26.10 from signed
   source uploads. Keep the native regression gates in RPM `%check` and Debian
@@ -840,13 +842,13 @@ See [CICD.md](CICD.md). Key rules:
   `\u2713`) in scripts that print to stdout on Windows.
 - Every Windows/macOS build captures installed versions, including `awscrt`, before freezing and
   publishes a validated per-platform `dep-versions.json` with the binaries.
-  Promotion requires the exact test build's manifest and preserves it unchanged;
-  never substitute a PyPI scan or attach metadata to a globally newest release.
+  Promotion preserves the manifest bytes under a platform/build-specific name
+  on the stable release. Never substitute a PyPI scan or attach Linux binaries.
 - Version comparisons name the newest published non-draft release, including
-  pre-releases. Missing, legacy, or corrupt metadata means `N/A` and a rebuild,
-  not fallback to an older release. Skip dependency-only builds until a stable
-  release exists for the version on `main`. Delete only the test release being
-  promoted.
+  pre-releases, for each applicable platform. Missing, legacy, or corrupt
+  metadata means `N/A` and a rebuild, not fallback to older metadata for that
+  platform. Skip dependency-only builds until a stable release exists on `main`.
+  Delete only the test releases that were promoted.
 
 ## Working style in this repo
 

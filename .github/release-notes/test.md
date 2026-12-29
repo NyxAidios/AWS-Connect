@@ -1,8 +1,9 @@
-# aws-connect v{{VERSION}} - Test Release
+# aws-connect v{{VERSION}} - {{PLATFORM}} Test Release
 
 🧪 **This is a TEST release from the {{BRANCH}} branch.**
 
-GitHub provides the Windows 11 executable and macOS app archive. For Linux,
+This release contains the tested package for {{PLATFORM}}. Windows and macOS
+test releases are published independently. For Linux,
 use the [Fedora test Copr](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect-test/)
 or [Ubuntu test PPA](https://launchpad.net/~nyxaidios/+archive/ubuntu/aws-connect-test)
 when the corresponding native build is available. Weekly dependency-only

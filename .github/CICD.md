@@ -139,7 +139,7 @@ branch. PR validation enforces this branch flow.
 - `.github/workflows/build-packages.yml` triggers automatically
 - Builds a Windows 11 single-file executable using PyInstaller on Windows runners
 - Builds a macOS app bundle using PyInstaller on macOS runners
-- Publishes the desktop packages to a GitHub pre-release
+- Publishes a separate GitHub pre-release as each desktop platform passes
 - Submits the verified source to Fedora Copr and Ubuntu Launchpad when enabled
 - Comments on PR with build status
 
@@ -157,10 +157,9 @@ branches.
 
 **What happens on merge to `main`:**
 - `.github/workflows/promote-packages.yml` triggers automatically
-- Downloads the Windows executable and macOS archive from the test pre-release without rebuilding them
-- Fails before replacing the stable release if any required package is missing or its download fails
-- Creates a GitHub Release with version tag (e.g., `v0.2.18`)
-- Attaches only the Windows executable, macOS archive, and dependency manifest to the GitHub release
+- Promotes available tested desktop packages without rebuilding them
+- Creates one GitHub Release per app version (e.g., `v0.2.18`)
+- Adds later platform builds to that release without replacing earlier downloads
 - Submits Linux source builds to the stable Copr and Launchpad channels when enabled
 - Comments on PR with release link
 
@@ -456,10 +455,10 @@ dispatch on any branch, or the reusable weekly dependency workflow.
 - Captures installed Python/Qt/AWS/CRT component versions separately on Windows and
   macOS immediately before freezing, using
   [`release_versions.py`](scripts/release_versions.py)
-- Publishes a validated `dep-versions.json` manifest alongside the binaries in
-  the initial release creation, with a **Component Versions** table on every
-  test release, including ordinary PR builds
-- Stores artifacts for 90 days (for promotion)
+- Publishes each platform and its validated `dep-versions.json` independently
+  under `vX.Y.Z-test.N-windows` or `vX.Y.Z-test.N-macos`, with a **Component
+  Versions** table on each test release
+- Retains Actions artifacts for 30 days; promotion uses published pre-releases
 - Comments on PR with build results
 
 #### Manual Branch Builds
@@ -506,21 +505,22 @@ Replace `RUN_ID` with the run's ID. The updated workflow must first be pushed to
 dispatch on `main`.
 
 **Actions:**
-- Requires exactly one nonempty Windows executable and one nonempty macOS app
-  archive from the test pre-release. A download failure or missing binary
-  fails before replacing the stable release. Never carry forward Linux assets,
-  even when an older release contains them.
-- Creates GitHub Release with semantic version tag
-- Attaches the verified Windows executable and macOS app archive to the release
-- Passes a full test release's exact source commit to stable Copr after
+- Selects the latest published test package for each available platform and
+  requires its source commit to be in the promoted `main` history. A queued
+  or failed macOS build does not block a verified Windows package, or vice versa.
+- Requires exactly one nonempty binary and its matching manifest per selected
+  platform. Never carries forward Linux assets from older releases.
+- Creates the shared `vX.Y.Z` GitHub Release on first promotion. To add a later
+  platform or dependency rebuild, run **Promote and Release Packages** on `main`
+  again. Promotion only adds files it has not already published. A different
+  file with the same asset name fails rather than invalidating checksummed
+  WinGet or Homebrew downloads.
+- Passes a non-dependency-only test package's exact source commit to stable Copr after
   successful promotion, if that commit has the Copr source recipe.
-- Requires a complete `dep-versions.json` manifest belonging to the selected
-  test release; missing, corrupt, legacy, or mismatched metadata fails promotion
-  before an existing stable release is deleted
-- Carries that manifest forward unchanged and renders the same **Component
-  Versions** table, with separate Windows/macOS versions and a named baseline;
-  Linux packages use distribution-provided libraries
-- Deletes only the exact test pre-release that was promoted
+- Carries captured manifests forward unchanged as
+  `dep-versions-windows.N.json` and `dep-versions-macos.N.json` and renders their
+  **Component Versions** table in the notes. Linux uses system libraries.
+- Deletes only the test pre-releases that were promoted
 - Comments on PR with release information
 
 #### Publishing Fedora packages with Copr
@@ -592,17 +592,17 @@ To set up or renew the integration:
 > [`release_versions.py`](scripts/release_versions.py) in sync between `dev` and
 > `main`, since a scheduled run pairs `dev`'s workflow with `main`'s scripts.
 
-**Remembering previous versions (build manifests):** `dep-versions.json` is a
-versioned release asset, not a PyPI scan or an Actions cache entry:
+**Remembering previous versions (build manifests):** manifests are versioned
+release assets, not a PyPI scan or an Actions cache entry:
 
 - **Capture:** schema version `1` records the original `build_tag`, installed
-  component versions under `platforms.windows` / `platforms.macos`, and the
-  baseline's tag and platform versions. Each platform records its own Python,
+  component versions under the built platform, and the baseline's tag and
+  platform versions. Each platform records its own Python,
   `PyQt6`, `PyQt6-Qt6`, `boto3`, `botocore`, and `awscrt` versions.
 - **Baseline:** select the newest published, non-draft release by
-  `published_at`, including pre-releases and all API pages. Read only that
-  release's manifest and display its exact tag in the table. Never skip back
-  to an older release just because it has metadata.
+  `published_at`, including pre-releases and all API pages. If it only shipped
+  one platform, read the newest applicable earlier release for the other.
+  Within a stable release, use the highest build number per platform.
 - **Unavailable metadata:** if that release lacks a manifest, contains corrupt
   metadata, omits a required component such as CRT, or carries the old flat PyPI snapshot, show `N/A` for previous
   values and trigger a rebuild. No earlier release means an explicit empty
@@ -758,10 +758,9 @@ Check the Actions tab for detailed logs. Common issues:
 
 ### Artifacts not found during promotion
 
-Artifacts are retained for 90 days. If promoting after this period:
-1. Create a new PR from `dev` to `test` to rebuild
-2. Wait for build to complete
-3. Then create PR from `test` to `main`
+Promotion reads published test packages, not expiring Actions artifacts. Wait
+for at least one test pre-release before merging `test` to `main`. If the
+other platform publishes later, rerun promotion on `main` to add it.
 
 ## FAQ
 

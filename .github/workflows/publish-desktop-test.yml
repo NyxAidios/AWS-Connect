@@ -1,0 +1,98 @@
+name: Publish Desktop Test Package
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        type: string
+        required: true
+      source-sha:
+        type: string
+        required: true
+      build-number:
+        type: string
+        required: true
+      pr-number:
+        type: string
+        required: true
+      dependency-only:
+        type: boolean
+        required: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source-sha }}
+
+      - name: Download tested package
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.platform == 'windows' && 'exe-windows11' || 'zip-macos' }}
+          path: ./package
+
+      - name: Download release baseline
+        uses: actions/download-artifact@v8
+        with:
+          name: release-baseline
+          path: ./baseline
+
+      - name: Publish desktop test release
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLATFORM: ${{ inputs.platform }}
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          BUILD_NUMBER: ${{ inputs.build-number }}
+          DEPENDENCY_ONLY: ${{ inputs.dependency-only }}
+        run: |
+          VERSION=$(awk '/^Version:/ {print $2}' aws-connect.spec)
+          TAG="v${VERSION}-test.${BUILD_NUMBER}-${PLATFORM}"
+          case "$PLATFORM" in
+            windows) binary="./package/dist/aws-connect-${VERSION}-${BUILD_NUMBER}-windows11.exe" ;;
+            macos) binary="./package/dist/aws-connect-${VERSION}-${BUILD_NUMBER}-macos.app.zip" ;;
+            *) echo "::error::Unsupported desktop platform: $PLATFORM"; exit 1 ;;
+          esac
+          if [[ ! -s "$binary" ]]; then
+            echo "::error::Missing or empty tested package: $binary"
+            exit 1
+          fi
+          sed -e "s/{{VERSION}}/${VERSION}/g" -e "s/{{PLATFORM}}/${PLATFORM}/g" \
+            -e "s/{{BRANCH}}/${GITHUB_REF##*/}/g" .github/release-notes/test.md > release-notes.md
+          python3 .github/scripts/release_versions.py assemble \
+            "--$PLATFORM" "package/component-versions-${PLATFORM}.json" \
+            --baseline baseline/release-baseline.json --tag "$TAG" --output dep-versions.json
+          python3 .github/scripts/release_versions.py render \
+            --manifest dep-versions.json --tag "$TAG" --notes release-notes.md
+          if [[ "$DEPENDENCY_ONLY" == 'true' ]]; then
+            printf '\n<!-- aws-connect: dependency-only -->\n' >> release-notes.md
+          fi
+          git push origin "${SOURCE_SHA}:refs/tags/v${VERSION}-build.${BUILD_NUMBER}-${PLATFORM}"
+          url=$(gh release create "$TAG" --target "$SOURCE_SHA" --prerelease \
+            --title "${PLATFORM} Test Release ${VERSION} Build ${BUILD_NUMBER}" \
+            --notes-file release-notes.md "$binary" dep-versions.json)
+          printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+          printf 'Published %s\n' "$url"
+
+      - name: Comment on PR with release info
+        if: inputs.pr-number != ''
+        continue-on-error: true
+        uses: actions/github-script@v9
+        env:
+          RELEASE_PR: ${{ inputs.pr-number }}
+          PLATFORM: ${{ inputs.platform }}
+          RELEASE_URL: ${{ steps.release.outputs.url }}
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              issue_number: Number(process.env.RELEASE_PR),
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `Published the [${process.env.PLATFORM} test release](${process.env.RELEASE_URL}).`
+            });
