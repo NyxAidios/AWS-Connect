@@ -1,7 +1,7 @@
 recursive-include tests *.py
 recursive-include debian *
+include .copr/Makefile
 include README.md
-include INSTALLATION.md
 include CONFIGURATION.md
 include aws-connect.spec
 include aws_connect/project/aws-connect.spec

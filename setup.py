@@ -5,7 +5,7 @@ from setuptools import find_packages, setup
 from setuptools.command.build_py import build_py
 
 ROOT = Path(__file__).resolve().parent
-DOCUMENTS = ("README.md", "INSTALLATION.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md")
+DOCUMENTS = ("README.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md")
 
 
 class BuildPyWithDocs(build_py):
@@ -51,7 +51,7 @@ packages = find_packages()
 
 setup(
     name="aws-connect",
-    version="0.4.52",
+    version="0.4.53",
     description="AWS Connect GUI app",
     license="AGPL-3.0-only",
     license_files=["LICENSE.md"],

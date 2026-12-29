@@ -1,3 +1,3 @@
 """Version information for aws-connect."""
 
-__version__ = "0.4.52"
+__version__ = "0.4.53"

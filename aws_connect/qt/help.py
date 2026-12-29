@@ -33,7 +33,7 @@ from ..logging_utils import logger
 from .about import AboutWidget
 from .appearance import set_button_label
 
-DOCUMENTS = ("README.md", "INSTALLATION.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md")
+DOCUMENTS = ("README.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md")
 
 
 def read_document(name):
@@ -104,7 +104,6 @@ class HelpDialog(QDialog):
             DOCUMENTS,
             (
                 strings.OVERVIEW,
-                strings.INSTALLATION,
                 strings.CONFIGURATION,
                 strings.PERMISSIONS,
                 strings.LICENSE,

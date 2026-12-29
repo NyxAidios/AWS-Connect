@@ -25,7 +25,7 @@ only automatic version increment mechanism. No local setup is required.
 - Each eligible push to `dev` increments the patch once, regardless of the number
   of commits pushed (e.g., `0.3.44` becomes `0.3.45`).
 - Pushes changing only `.github/**` or `.gitignore` are ignored.
-  Root-level `README.md`, `INSTALLATION.md`, `CONFIGURATION.md`,
+  Root-level `README.md`, `CONFIGURATION.md`,
   `AWS_PERMISSIONS.md`, and `LICENSE.md` are bundled Help resources, so changes to any participate in normal versioning, PR
   validation, package builds, and stable promotion through `dev` -> `test` ->
   `main`. Non-bundled `.github` documentation-only changes retain their skips.
@@ -137,12 +137,10 @@ branch. PR validation enforces this branch flow.
 
 **What happens on merge to `test`:**
 - `.github/workflows/build-packages.yml` triggers automatically
-- Syncs version from `__version__.py` to spec file
-- Builds RPM packages for Fedora 44 and 45 using Fedora containers
-- Builds separate DEBs for Ubuntu 24.04 LTS and Ubuntu 26 (built on 26.04 LTS, verified on 26.04 LTS and 26.10)
 - Builds a Windows 11 single-file executable using PyInstaller on Windows runners
 - Builds a macOS app bundle using PyInstaller on macOS runners
-- Uploads artifacts to GitHub Actions (retained for 90 days for release)
+- Publishes the desktop packages to a GitHub pre-release
+- Submits the verified source to Fedora Copr and Ubuntu Launchpad when enabled
 - Comments on PR with build status
 
 ### 3. Production Release
@@ -159,19 +157,17 @@ branches.
 
 **What happens on merge to `main`:**
 - `.github/workflows/promote-packages.yml` triggers automatically
-- Downloads previously built RPMs, DEBs, Windows EXEs, and macOS zips from the test pre-release (no rebuild!)
+- Downloads the Windows executable and macOS archive from the test pre-release without rebuilding them
 - Fails before replacing the stable release if any required package is missing or its download fails
 - Creates a GitHub Release with version tag (e.g., `v0.2.18`)
-- Attaches all RPM, DEB, Windows EXE, and macOS zip packages to the release
+- Attaches only the Windows executable, macOS archive, and dependency manifest to the GitHub release
+- Submits Linux source builds to the stable Copr and Launchpad channels when enabled
 - Comments on PR with release link
 
 ## RPM Package Naming
 
-Packages are built for Fedora 44 and 45.
-Promotion, including same-version carry-forward, selects only these targets.
-Downloaded Actions RPM artifacts preserve `RPMS/noarch/` and `SRPMS/` under
-each target's artifact directory. Test releases attach only the binary RPM
-from `RPMS/noarch/`.
+Copr builds packages for Fedora 44 and 45 on x86_64. GitHub does not build
+or distribute RPMs.
 
 Package naming convention:
 ```
@@ -186,20 +182,19 @@ aws-connect-0.2.18-1.fc45.noarch.rpm
 
 ## DEB Package Naming
 
-Ubuntu 24.04 LTS retains its own DEB. The shared `ubuntu26` DEB is built on
-Ubuntu 26.04 LTS and is also installed and tested on Ubuntu 26.10. Use a new
-application version or build number for the switch so the shared DEB upgrades
-either previously released, distro-specific Ubuntu 26 package.
+Launchpad builds separate packages for Ubuntu 24.04, 26.04, and 26.10 from
+source submitted by the [PPA workflow](LAUNCHPAD.md).
 
 Package naming convention:
 ```
-aws-connect_{version}-{release}ubuntu{2404,26}_all.deb
+aws-connect_{version}+ppa{run}.{attempt}~{ubuntu-series-version}_all.deb
 ```
 
 Example:
 ```
-aws-connect_0.2.18-1ubuntu2404_all.deb
-aws-connect_0.2.18-1ubuntu26_all.deb
+aws-connect_0.4.52+ppa5.2~24.04_all.deb
+aws-connect_0.4.52+ppa5.2~26.04_all.deb
+aws-connect_0.4.52+ppa5.2~26.10_all.deb
 ```
 
 ## Windows Package Naming
@@ -264,24 +259,12 @@ aws-connect-0.2.18-1-macos.app.zip
   `%check` using `%pytest`. Tests import the installed buildroot package, not
   the checkout. JUnit output goes to `~/rpmbuild/test-results/pytest-results.xml`
   so it survives successful RPM build-directory cleanup.
-  Installed-buildroot checks require all five Help documents inside the package.
-- Ubuntu DEB builds use a `--system-site-packages` build venv. Native Qt/AWS
-  packages are required on every supported target. Ubuntu 24.04 and 26.04 run
-  the native regression suite before packaging. The same Ubuntu 26 archive
-  must then pass an APT install and offscreen Qt smoke check in clean 26.04
-  and 26.10 containers. Ubuntu 26.10 also runs the full suite against the
-  installed DEB. Both checks must pass before a full test release is published.
-  Python sources are staged without bytecode into `/usr/lib/python3/dist-packages`,
-  not the venv's versioned `site-packages`. The staged launcher is rewritten to
-  `/usr/bin/python3`; an in-build layout/shebang check runs before `fpm`.
-  Staging also verifies that bundled Help matches the canonical Markdown bytes.
-  The license is also staged at `/usr/share/doc/aws-connect/LICENSE.md` and checked
-  against the canonical bytes.
-  The layout check rejects `/usr/local`, including empty directories and symlinks.
-  Keep explicit `pip --target` staging; prefix-based installs can use Ubuntu's
-  `/usr/local` scheme. Upgrades from legacy DEBs may still warn when dpkg cannot
-  remove old non-empty `/usr/local` directories. This is old-package directory
-  cleanup, not recursive deletion; do not add cleanup scripts to silence it.
+  Installed-buildroot checks require all four Help documents inside the package.
+- Launchpad builds each Ubuntu source package with `debhelper` and `pybuild`.
+  The build runs headless pytest with each distribution's Qt and AWS SDK.
+  Debian packaging installs into `/usr/lib/python3/dist-packages` and
+  `/usr/bin`, not `/usr/local`. The GitHub workflow only prepares and uploads
+  source. For installation checks, use a DEB from the matching PPA series.
 - Windows and macOS use Python 3.15 and run tests before PyInstaller freezing.
   Frozen requirements install `boto3[crt]>=1.41.0` for native console login;
   source installations can request the same optional dependencies with `.[login]`.
@@ -298,13 +281,15 @@ aws-connect-0.2.18-1-macos.app.zip
 
 Local test commands and scope are in [Testing.md](../tests/Testing.md). For native
 RPM checks, install the spec's BuildRequires and use `rpmbuild -ba aws-connect.spec`.
-`setup.py` stages the canonical `README.md`, `INSTALLATION.md`,
-`CONFIGURATION.md`, `AWS_PERMISSIONS.md`, and `LICENSE.md`
+`setup.py` stages the canonical `README.md`, `CONFIGURATION.md`,
+`AWS_PERMISSIONS.md`, and `LICENSE.md`
 under `aws_connect/docs` when building wheels. RPM/DEB installs inherit those
 resources; PyInstaller explicitly includes the same layout for frozen builds.
 Editable installs map to the canonical sources without maintaining copies.
-These are user-facing guides for overview/usage, installation, configuration,
-and permissions, plus the verbatim GNU AGPLv3 license. Help shows License before
+These are user-facing guides for overview/usage, configuration, and permissions,
+plus the verbatim GNU AGPLv3 license. Overview links to the
+[installation wiki](https://github.com/NyxAidios/AWS-Connect/wiki/Installation).
+Help shows License before
 the final About tab; implementation and build decisions stay in developer guides.
 Package metadata declares `AGPL-3.0-only`; Python distributions include the license
 in their metadata, and RPM also installs it using `%license`.
@@ -462,11 +447,8 @@ integrations are off; the workflow is not a required merge check.
 dispatch on any branch, or the reusable weekly dependency workflow.
 
 **Release-build actions:**
-- Builds RPM packages for Fedora 44 and 45
-- Publishes the matching Fedora 44 source RPM with full test releases. When
-  enabled, [Copr](#publishing-fedora-packages-with-copr) uses it to rebuild the
-  test RPMs in a separate job after GitHub's Fedora checks pass.
-- Builds Ubuntu 24.04 and shared Ubuntu 26 DEBs; installs and checks the shared DEB on both 26.04 and 26.10
+- Submits the pinned commit to [Copr](#publishing-fedora-packages-with-copr) when
+  enabled, without building any RPM in GitHub Actions
 - Builds Windows 11 single-file executable
 - Builds macOS single-file executable
 - Checks out one resolved source SHA across all build jobs and targets the test
@@ -490,21 +472,18 @@ release:
 3. Leave **ref** empty to build the selected branch. To build an older branch
   without the updated workflow, select `dev` instead and enter that source
   branch, tag, or commit SHA in **ref**.
-4. Choose **platforms**: `windows-macos` (default), `windows`, `macos`, or `all`
-  (also builds every supported RPM and DEB).
+4. Choose **platforms**: `windows-macos` (default), `windows`, or `macos`.
 5. Open the run and download `exe-windows11` and/or `zip-macos` from **Artifacts**.
   Extract the artifact archive; the macOS artifact contains the app's own ZIP.
 
 Build jobs run the full regression suite on their native runners before
 packaging. Successful packages and test reports remain available for **30 days**,
 including successful platforms when another platform fails. The preparation
-job's summary records the resolved source ref/SHA and links to the run. With
-`platforms=all`, `deb-ubuntu26` is the only Ubuntu 26 package artifact; check the
-Ubuntu 26 verification jobs before using it.
+job's summary records the resolved source ref/SHA and links to the run.
 
 Manual builds use the Actions run number in package filenames. They do not
 create releases or Git tags, restore release baselines, or reserve release build
-numbers, even when run from `main` or with `platforms=all`. These artifacts are
+numbers, even when run from `main`. These artifacts are
 for testing only and cannot be promoted. PR and weekly dependency release builds
 retain their normal publishing behavior.
 
@@ -527,18 +506,14 @@ Replace `RUN_ID` with the run's ID. The updated workflow must first be pushed to
 dispatch on `main`.
 
 **Actions:**
-- Requires exactly one nonempty Linux package for each target: Fedora 44,
-  Fedora 45, Ubuntu 24.04, and shared Ubuntu 26. Full builds take all of them
-  from the selected test pre-release. Only a test pre-release explicitly
-  marked as dependency-only and containing no Linux assets can carry all
-  four packages forward from the same-version stable release.
-- Fails on a download error or an incomplete Linux package set, before
-  deleting or replacing any stable release. Older test/stable releases with
-  separate Ubuntu 26 builds need a fresh full build before promotion.
+- Requires exactly one nonempty Windows executable and one nonempty macOS app
+  archive from the test pre-release. A download failure or missing binary
+  fails before replacing the stable release. Never carry forward Linux assets,
+  even when an older release contains them.
 - Creates GitHub Release with semantic version tag
-- Attaches the verified RPMs, DEBs, Windows EXE, and macOS app ZIP to the release
-- Carries forward the matching Fedora 44 source RPM when present. Copr rebuilds
-  it for the stable channel after successful promotion of a full test release.
+- Attaches the verified Windows executable and macOS app archive to the release
+- Passes a full test release's exact source commit to stable Copr after
+  successful promotion, if that commit has the Copr source recipe.
 - Requires a complete `dep-versions.json` manifest belonging to the selected
   test release; missing, corrupt, legacy, or mismatched metadata fails promotion
   before an existing stable release is deleted
@@ -556,12 +531,13 @@ dispatch on `main`.
 | `test` → `main` | [nyxaidios/AWS-Connect](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect/) | `copr-stable` (`main` only) |
 
 Both use Fedora 44 and 45 on x86_64. The existing stable Rawhide chroot is not
-built by this integration. Copr rebuilds the exact source RPM that passed the
-GitHub Fedora pipeline, including `%check`, with networking disabled in the
-buildroot. It does not replace GitHub's RPMs or gate GitHub release publication.
+built by this integration. GitHub submits an exact Git commit via `buildscm`.
+Copr builds the SRPM from [its source recipe](../.copr/Makefile) and runs the
+native `%check` suite with networking disabled in the binary buildroot. Copr
+does not gate GitHub release publication.
 Open or unmerged PRs, forks, manual GitHub builds, dependency-only releases, and
 changes skipped by the release path filters do not publish to Copr. Older full
-releases without a source RPM can still be promoted but cannot seed stable Copr.
+releases without the source recipe can still be promoted but cannot seed stable Copr.
 The test and stable jobs declare their environments directly and share
 [`build-copr.sh`](scripts/build-copr.sh). Only the submission step reads the
 environment secret; the workflow does not inherit repository secrets.
@@ -586,7 +562,8 @@ To set up or renew the integration:
 1. Merge a release-affecting PR to `test` and check **build-copr-test** in the
    package build and its linked Copr result. After promoting that release to
    `main`, verify **build-copr-stable** separately. Follow the [Fedora installation
-   steps](../INSTALLATION.md#fedora-copr-repositories) once the build succeeds.
+   steps](https://github.com/NyxAidios/AWS-Connect/wiki/Installation#fedora-copr-repositories)
+   once the build succeeds.
 
 ### 4. Weekly Dependency Build (`.github/workflows/weekly-dependency-build.yml`)
 
@@ -594,19 +571,17 @@ To set up or renew the integration:
 
 **Actions:**
 - Skips dependency-only builds until a published stable release exists for the
-  version on `main`, even when `force_build` is set. Promotion needs the
-  same-version stable release's Linux packages.
+  version on `main`, even when `force_build` is set.
 - Checks PyPI for newer versions of key runtime dependencies (`PyQt6`,
   `PyQt6-Qt6`, `boto3`, `botocore`, `awscrt`) and the build **Python** version via
   [`check_dependency_versions.py`](scripts/check_dependency_versions.py).
 - Builds (Windows + macOS, off `main`) **only when at least one of those
-  versions changed** — this applies to scheduled *and* manual runs. RPM/DEB
-  builds are skipped for these dependency-only builds. After a stable release
+  versions changed** — this applies to scheduled *and* manual runs. After a stable release
   exists, a manual run can bypass the version-change check with `force_build`.
 - Passes the checked source SHA and exact baseline release tag to the reusable
   build workflow; its pre-release uses the same build-captured manifest and
   **Component Versions** table as an ordinary build. It is marked dependency-only
-  so promotion can carry forward the complete Linux set from the same version.
+  so promotion leaves the native Linux repositories alone.
 - On dependency check or build failure, opens or comments on a
   `weekly-build-failure` issue.
 
@@ -683,7 +658,7 @@ authenticate independently, so verify the account before using `gh`.
    it skips the initial push that creates `dev`. If enforcing rules that block
    the built-in token from back-merging into `test`, set up the App below.
 
-1. Run **Build Packages** on `dev` with `platforms: all` to check the runners
+1. Run **Build Packages** on `dev` with `platforms: windows-macos` to check the runners
    without creating a tag or release. For the first release, take a change that
    affects the source through `dev` -> `test`, verify the full test pre-release,
    then merge `test` -> `main`. Weekly dependency-only builds start once that
@@ -731,8 +706,8 @@ transitive packages shipped in the frozen builds.
 
 The [Launchpad guide](LAUNCHPAD.md) covers creating the test and stable PPAs,
 registering the dedicated signing key, and enabling automatic source uploads
-for Ubuntu 24.04, 26.04, and 26.10. The PPA workflow does not change the
-existing GitHub DEB release or promotion.
+for Ubuntu 24.04, 26.04, and 26.10. The PPA workflow is independent of the
+Windows and macOS GitHub release.
 
 ## Branch Protection Recommendations
 
@@ -791,18 +766,21 @@ Artifacts are retained for 90 days. If promoting after this period:
 ## FAQ
 
 **Q: Why build on merge to `test` instead of `main`?**
-A: This allows testing the actual RPM packages before releasing them to production. The packages are then promoted (not rebuilt) to ensure what was tested is exactly what gets released.
+A: This makes test packages available on each channel before promoting to
+stable. GitHub promotes the exact Windows and macOS binaries; Copr and
+Launchpad build their own native packages.
 
 **Q: Why not rebuild on `main`?**
-A: Rebuilding could introduce subtle differences. By promoting the exact same artifacts, we ensure consistency between test and production.
+A: GitHub promotes the exact Windows and macOS binaries to avoid introducing
+differences. The native Linux channels build outside GitHub.
 
 **Q: Can I build for just one distro?**
-A: Yes, modify the workflow matrices or use the local build helper for your specific Fedora system.
+A: For Fedora, use the local build helper for your system or request an
+individual Copr chroot from the Copr CLI.
 
 **Q: How do I handle hotfixes?**
 A: Create a hotfix branch from `main`, make changes, bump version, and follow the same PR workflow: hotfix → test → main.
 
 **Q: Where can users download releases?**
-A: Navigate to the [Releases page](https://github.com/NyxAidios/AWS-Connect/releases)
-on GitHub. Each release includes RPMs, DEBs, and the Windows executable for
-supported versions.
+A: The [installation wiki](https://github.com/NyxAidios/AWS-Connect/wiki/Installation)
+links to GitHub Releases for Windows/macOS and to Copr and Launchpad for Linux.

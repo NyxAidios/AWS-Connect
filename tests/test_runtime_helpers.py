@@ -78,7 +78,7 @@ class RuntimeHelperTests(QtTestCase):
         if buildroot:
             self.assertTrue(Path(aws_connect.__file__).resolve().is_relative_to(Path(buildroot).resolve()))
             self.assertFalse((Path(aws_connect.__file__).resolve().parent / "project").exists())
-            for name in ("README.md", "INSTALLATION.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md"):
+            for name in ("README.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md"):
                 resource = files("aws_connect").joinpath("docs", *name.split("/"))
                 self.assertTrue(resource.is_file(), name)
                 self.assertTrue(resource.read_text(encoding="utf-8"))
