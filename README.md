@@ -33,6 +33,9 @@ sessions. Available for Fedora, Ubuntu, Windows 11, and macOS.
 1. Ask your administrator to check [AWS Permissions](AWS_PERMISSIONS.md) for the
    resources and actions you need. Successful login alone does not grant access.
 
+Windows and macOS packages are published independently on the same
+[release page](https://github.com/NyxAidios/AWS-Connect/releases).
+
 ## Accounts And Login
 
 Choose an AWS profile in **Account**, then select the resource **Region**.
