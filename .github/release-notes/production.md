@@ -2,11 +2,12 @@
 
 ✅ **Production release**
 
-Packages for Fedora 44/45, Ubuntu 24.04 LTS, Ubuntu 26, Windows 11, and macOS.
-Use the shared `ubuntu26` DEB on Ubuntu 26.04 LTS or 26.10.
-Fedora users can also install from the
-[stable Copr repository](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect/)
-once the Copr build succeeds.
+GitHub provides the Windows 11 executable and macOS app archive. For Linux,
+use [Fedora Copr](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect/)
+or the [Ubuntu PPA](https://launchpad.net/~nyxaidios/+archive/ubuntu/aws-connect)
+when the corresponding native build is available.
+
+See the [installation wiki](https://github.com/NyxAidios/AWS-Connect/wiki/Installation).
 
 ## Changes
 

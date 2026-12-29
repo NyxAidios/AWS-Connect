@@ -13,7 +13,7 @@ extra AWS permissions. **Connect** uses the normal connection permissions
 without listing resources first. EKS connections still use `get` on the named
 pod to check its identity, in addition to `pods/exec`.
 
-[Overview](README.md) | [Installation](INSTALLATION.md) | [Configuration](CONFIGURATION.md) | [AWS Permissions](AWS_PERMISSIONS.md) | [License](LICENSE.md)
+[Overview](README.md) | [Configuration](CONFIGURATION.md) | [AWS Permissions](AWS_PERMISSIONS.md) | [License](LICENSE.md)
 
 ## Contents
 
@@ -419,7 +419,7 @@ an instance profile simply to connect through an already-configured node.
   endpoints. Older supported agent/region combinations can also use
   `ec2messages`. Endpoint policies, DNS, security groups, and network ACLs matter.
 - Install AWS CLI and the Session Manager plugin on the operator's computer.
-  SSH over Session Manager requires [the installed OpenSSH client](INSTALLATION.md#prerequisites),
+  SSH over Session Manager requires [the installed OpenSSH client](https://github.com/NyxAidios/AWS-Connect/wiki/Installation#prerequisites),
   SSM Agent 2.3.672.0 or newer, and Session Manager plugin 1.1.23.0 or newer.
   The instance must run `sshd` on the configured port. IAM authorizes the
   tunnel, but `sshd` authenticates the OS account separately. No inbound

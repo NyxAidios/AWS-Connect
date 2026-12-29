@@ -56,7 +56,7 @@ class HelpTests(QtTestCase):
     def test_source_documents_are_read_verbatim_independently_of_working_directory(self):
         self.assertEqual(
             help_viewer.DOCUMENTS,
-            ("README.md", "INSTALLATION.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md"),
+            ("README.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md"),
         )
         with tempfile.TemporaryDirectory() as temporary, patch("os.getcwd", return_value=temporary):
             for name in help_viewer.DOCUMENTS:
@@ -86,30 +86,27 @@ class HelpTests(QtTestCase):
 
     def test_document_tabs_render_real_markdown_and_cross_document_links(self):
         dialog = self.dialog()
-        self.assertEqual(dialog.tabs.count(), 6)
+        self.assertEqual(dialog.tabs.count(), 5)
         self.assertEqual(
             [dialog.tabs.tabText(index) for index in range(dialog.tabs.count())],
             [
                 strings.OVERVIEW,
-                strings.INSTALLATION,
                 strings.CONFIGURATION,
                 strings.PERMISSIONS,
                 strings.LICENSE,
                 strings.ABOUT,
             ],
         )
-        for index, text in enumerate(
-            ("AWS Connect", "Source Installation", "Initial AWS Setup", "Feature Permission Matrix")
-        ):
+        for index, text in enumerate(("AWS Connect", "Initial AWS Setup", "Feature Permission Matrix")):
             with self.subTest(document=help_viewer.DOCUMENTS[index]):
                 self.assertIn(text, dialog.browsers[index].toPlainText())
                 self.assertIn("Contents", dialog.browsers[index].toPlainText())
-        self.assertIn("feature-permission-matrix", dialog.anchors[3])
+        self.assertIn("feature-permission-matrix", dialog.anchors[2])
         dialog._open_link("README.md", QUrl("AWS_PERMISSIONS.md#s3-data-access"))
-        self.assertEqual(dialog.tabs.currentIndex(), 3)
+        self.assertEqual(dialog.tabs.currentIndex(), 2)
         self.assertFalse(dialog.notice.text())
         dialog._open_link("AWS_PERMISSIONS.md", QUrl("CONFIGURATION.md#initial-aws-setup"))
-        self.assertEqual(dialog.tabs.currentIndex(), 2)
+        self.assertEqual(dialog.tabs.currentIndex(), 1)
         self.assertFalse(dialog.notice.text())
 
     def test_license_is_available_offline_searchable_and_linked_from_overview(self):
@@ -117,9 +114,9 @@ class HelpTests(QtTestCase):
         with patch.object(help_viewer.QDesktopServices, "openUrl") as open_url:
             dialog._open_link("README.md", QUrl("LICENSE.md"))
         self.assertFalse(dialog.notice.text())
-        self.assertEqual(dialog.tabs.currentIndex(), 4)
+        self.assertEqual(dialog.tabs.currentIndex(), 3)
         open_url.assert_not_called()
-        browser = dialog.browsers[4]
+        browser = dialog.browsers[3]
         text = browser.toPlainText()
         self.assertIn("gnu affero general public license", text.lower())
         self.assertIn("Version 3, 19 November 2007", text)
@@ -156,51 +153,33 @@ class HelpTests(QtTestCase):
                         open_url.assert_called_once_with(url)
                     else:
                         open_url.assert_not_called()
-            if name == "INSTALLATION.md":
-                self.assertIn("https://github.com/NyxAidios/AWS-Connect/releases", links)
 
-    def test_source_installation_renders_steps_with_nested_code_blocks(self):
-        document = self.dialog().browsers[1].document()
-        numbered_list = document.find("Download the source tarball").block().textList()
-        self.assertIsNotNone(numbered_list)
-        self.assertEqual(
-            [numbered_list.item(index).text() for index in range(numbered_list.count())],
-            [
-                "Download the source tarball (.tar.gz) from the Releases page.",
-                "Extract it and enter the directory:",
-                "Create a virtual environment:",
-                "Install the application with optional native login support:",
-                "Run it:",
-            ],
-        )
-        self.assertNotIn("```", document.toPlainText())
-        for step, command in (
-            (1, "tar -xzpf SOURCE_ARCHIVE.tar.gz"),
-            (1, "cd EXTRACTED_DIRECTORY"),
-            (2, "python3 -m venv .venv"),
-            (2, "py -3 -m venv .venv"),
-            (3, '.venv/bin/python -m pip install ".[login]"'),
-            (3, r'.\.venv\Scripts\python.exe -m pip install ".[login]"'),
-            (4, ".venv/bin/aws-connect"),
-            (4, r".\.venv\Scripts\aws-connect.exe"),
-        ):
-            with self.subTest(command=command):
-                block = document.find(command, numbered_list.item(step).position()).block()
-                self.assertEqual(block.text(), command)
-                self.assertIsNone(block.textList())
-                self.assertTrue(block.blockFormat().nonBreakableLines())
-        note = document.find('Replace ".[login]" with .').block()
-        self.assertTrue(note.isValid())
-        self.assertIsNone(note.textList())
-        self.assertFalse(note.blockFormat().nonBreakableLines())
+    def test_overview_getting_started_opens_the_installation_wiki(self):
+        dialog = self.dialog()
+        document = dialog.browsers[0].document()
+        entry = document.find("Follow Installation to install the app and connection tools.").block()
+        self.assertTrue(entry.isValid())
+        links = {}
+        fragment = entry.begin()
+        while not fragment.atEnd():
+            contents = fragment.fragment()
+            if contents.charFormat().anchorHref():
+                links[contents.text()] = contents.charFormat().anchorHref()
+            fragment += 1
+        url = QUrl("https://github.com/NyxAidios/AWS-Connect/wiki/Installation")
+        self.assertEqual(links, {"Installation": url.toString()})
+        with patch.object(help_viewer.QDesktopServices, "openUrl", return_value=True) as open_url:
+            dialog._open_link("README.md", QUrl(links["Installation"]))
+        open_url.assert_called_once_with(url)
+        self.assertEqual(dialog.tabs.currentIndex(), 0)
 
     def test_contents_anchors_scroll_and_heading_slug_collisions_are_unique(self):
         dialog = self.dialog()
         dialog.show()
-        dialog.tabs.setCurrentIndex(3)
+        dialog.tabs.setCurrentIndex(2)
         self.qt_app.processEvents()
         dialog._open_link("AWS_PERMISSIONS.md", QUrl("#s3-data-access"))
-        self.assertGreater(dialog.browsers[3].verticalScrollBar().value(), 0)
+        self.assertGreater(dialog.browsers[2].verticalScrollBar().value(), 0)
         with patch.object(help_viewer, "read_document", return_value="# Same\n\n# Same-1\n\n# Same\n"):
             duplicate = self.dialog()
         self.assertEqual(duplicate.anchors[0], {"same", "same-1", "same-2"})

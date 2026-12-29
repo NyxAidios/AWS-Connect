@@ -2,7 +2,7 @@
 
 Source-only build configuration, PyInstaller hooks, and desktop/icon assets for
 AWS Connect. For app usage, see the [overview](../../README.md); for user setup,
-see [Installation](../../INSTALLATION.md) and [Configuration](../../CONFIGURATION.md).
+see [Installation](https://github.com/NyxAidios/AWS-Connect/wiki/Installation) and [Configuration](../../CONFIGURATION.md).
 
 ## Requirements
 - Python 3.12 or later
@@ -51,8 +51,8 @@ desktop/icon assets.
 Required build inputs are included in source archives, but the directory is
 excluded from installed application packages. Native and frozen builds copy
 their required desktop/icon assets explicitly.
-DEB staging installs its launcher under `/usr/bin` and Python modules under
-`/usr/lib/python3/dist-packages`; it rejects all `/usr/local` entries.
+Launchpad's Debian build installs its launcher under `/usr/bin` and Python
+modules under `/usr/lib/python3/dist-packages`, not `/usr/local`.
 Linux RPM/DEB builds install `assets/icons/hicolor/<size>/apps/aws-connect.png`
 as `/usr/share/icons/hicolor/<size>/apps/aws-connect.png` for each supplied size,
 preserving the source tree's relative paths. They also install

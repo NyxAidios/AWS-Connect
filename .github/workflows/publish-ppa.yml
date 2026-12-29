@@ -10,7 +10,6 @@ on:
       - '!.gitignore'
       - '!.git/**'
       - 'README.md'
-      - 'INSTALLATION.md'
       - 'CONFIGURATION.md'
       - 'AWS_PERMISSIONS.md'
       - 'LICENSE.md'

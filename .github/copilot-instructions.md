@@ -16,7 +16,7 @@ development history. Read this before making changes.
 > **Keep affected documentation current too.** In the **same** change that alters
 > behavior, configuration, permissions, packaging, or workflows, update every
 > maintained Markdown document that describes the affected behavior. This includes
-> [README.md](../README.md), [INSTALLATION.md](../INSTALLATION.md),
+> [README.md](../README.md), the [installation wiki](https://github.com/NyxAidios/AWS-Connect/wiki/Installation),
 > [CONFIGURATION.md](../CONFIGURATION.md), [AWS_PERMISSIONS.md](../AWS_PERMISSIONS.md),
 > and relevant guides under `.github/`, such as [CICD.md](CICD.md) and [QUICKREF.md](QUICKREF.md).
 > Update canonical sources, not generated or staged copies; leave unrelated
@@ -104,7 +104,8 @@ responsibilities to a dedicated module instead.
 | [aws_connect/project/hooks/hook-PyQt6.QtGui.py](../aws_connect/project/hooks/hook-PyQt6.QtGui.py) | Freeze-time Qt platform/image plugin selection before native dependency discovery. |
 | [.github/scripts/release_versions.py](scripts/release_versions.py) | Capture installed frozen-build components, validate per-platform release manifests, and render shared release tables. |
 | [.github/scripts/check_dependency_versions.py](scripts/check_dependency_versions.py) | Restore a named published-release baseline and compare available dependencies without changing recorded build versions. |
-| [.github/scripts/build-copr.sh](scripts/build-copr.sh) | Select the tested Fedora source RPM and submit it to the matching Copr channel from a protected job. |
+| [.github/scripts/build-copr.sh](scripts/build-copr.sh) | Submit the exact release commit to the matching Copr channel from a protected job. |
+| [.copr/Makefile](../.copr/Makefile) | Build the SRPM from the pinned Git snapshot inside Copr. |
 
 ## Core conventions
 
@@ -277,14 +278,12 @@ Never hardcode `~/.config` or `/`‑joined paths. Use the platform helpers in
   requirements, and desktop/icon assets in source archives for package builds.
   Native and frozen builds copy the required desktop/icon assets explicitly;
   do not install source-build tooling under `site-packages`.
-- DEB staging uses explicit `pip --target` into `/usr/lib/python3/dist-packages`
-  and a `/usr/bin/aws-connect` launcher. Reject `/usr/local` entries, including
-  empty directories and symlinks, before packaging; keep the executable staging
-  regression aligned. Legacy DEB upgrades may warn about non-empty old directories;
-  never add recursive cleanup or rewrite dpkg's database to suppress those warnings.
+- Debian packaging installs into `/usr/lib/python3/dist-packages` and
+  `/usr/bin`, not `/usr/local`. Legacy DEB upgrades may warn about non-empty
+  old directories; never delete those directories or rewrite dpkg's database.
 - Launchpad uses `debian/` and native Ubuntu build dependencies. Keep its
-  launcher, Help, license, icons, and regression suite aligned with the GitHub
-  DEB. The PPA workflow signs source uploads only after same-repository release
+  launcher, Help, license, icons, and regression suite intact. The PPA workflow
+  signs source uploads only after same-repository release
   PR merges, with branch-scoped credentials; manual runs prepare unsigned bundles.
 - Linux RPM/DEB installs stage every PNG from
   `aws_connect/project/assets/icons/hicolor/<size>/apps/aws-connect.png` into
@@ -313,11 +312,13 @@ Never hardcode `~/.config` or `/`‑joined paths. Use the platform helpers in
   freezing, bytecode optimization, and symbol stripping stay unchanged.
 
 ### Packaged Help
-- Root-level `README.md`, `INSTALLATION.md`, `CONFIGURATION.md`,
+- Root-level `README.md`, `CONFIGURATION.md`,
   `AWS_PERMISSIONS.md`, and `LICENSE.md` are the canonical Help sources, shown as
-  Overview, Installation, Configuration, AWS Permissions, and License tabs in that order.
+  Overview, Configuration, AWS Permissions, and License tabs in that order.
   `setup.py` stages exact copies under `aws_connect/docs` during builds; the
   PyInstaller spec uses the same layout. Never maintain manual Markdown copies.
+  Overview's Getting Started section links to the installation wiki; do not
+  bundle the wiki content or add a separate Installation tab.
 - Keep `LICENSE.md` byte-for-byte identical to `https://www.gnu.org/licenses/agpl-3.0.md`;
   do not add guide navigation. RPM uses `%license`; DEB also stages an exact copy
   under `/usr/share/doc/aws-connect/LICENSE.md`. Python metadata includes the license.
@@ -328,17 +329,15 @@ Never hardcode `~/.config` or `/`‑joined paths. Use the platform helpers in
   Show optional `awscrt` under Python packages using its module version, which
   needs no frozen distribution metadata; use `(not installed)` only if absent.
 - Root guides are user-facing: README owns the overview and regular workflows;
-  Installation owns prerequisites/install/launch; Configuration owns AWS
+  the installation wiki owns prerequisites/install/launch; Configuration owns AWS
   profiles/login and app preferences; AWS Permissions owns authorization and
   administrator setup. Keep design decisions and implementation details here
   or in existing developer guides such as `aws_connect/project/README.md`.
   Use consistent guide navigation and Contents sections with relative local
   links. External destinations such as Releases need absolute HTTP(S) URLs.
-- Adding or renaming a guide requires synchronized Help names/tab labels,
+- Adding, removing, or renaming a guide requires synchronized Help names/tab labels,
   setup/manifest/frozen resources, RPM/DEB checks, workflow filters, and
-  regressions. Settings examples and rendered installation-list checks follow
-  their canonical guide, not README. Keep user warnings and saved-customization
-  guidance when moving content.
+  regressions. Keep user warnings and saved-customization guidance when moving content.
 - Source/editable runs may read canonical files relative to the module, not CWD.
   Installed/frozen builds must contain their resources. Keep Help available
   before login, parentless, non-modal, and reusable. Focus the current document
@@ -351,7 +350,7 @@ Never hardcode `~/.config` or `/`‑joined paths. Use the platform helpers in
 - Separate list items, fenced code blocks, and continuation paragraphs with
   blank lines in bundled Markdown; Qt otherwise misnumbers items and leaks code
   formatting. Test rendered document structure, not only plain text.
-- Changes to any of the five bundled documents trigger versioning, builds,
+- Changes to any of the four bundled documents trigger versioning, builds,
   stable promotion, and PR tests. Keep all workflow path filters aligned.
   Other `.github` documentation retains the existing doc-only skips.
 
@@ -796,13 +795,13 @@ See [CICD.md](CICD.md). Key rules:
   environment rules branch-only, with no `refs/pull/*/merge` allowance.
 - Manual `build-packages.yml` dispatches accept any selected branch or source
   `ref`, resolved once to a shared checkout SHA. Default to Windows/macOS;
-  allow either platform alone or all packages. Keep these builds artifact-only:
+  allow either platform alone. Keep these builds artifact-only:
   30-day downloads, Actions run-number filenames, no release/tag creation or
   release baseline. Preserve PR and weekly dependency publishing, including
   manually dispatched weekly calls with `scheduled: true`. Build jobs use
   `contents: read`; only the release job grants `contents: write`.
 - **Skip building and version bumps** for doc/CI-only changes (`.github/**`,
-  `.gitignore`). Root-level `README.md`, `INSTALLATION.md`, `CONFIGURATION.md`,
+  `.gitignore`). Root-level `README.md`, `CONFIGURATION.md`,
   `AWS_PERMISSIONS.md`, and `LICENSE.md` are application
   resources and trigger normal builds,
   versioning, validation, and stable promotion. The Python validation matrix
@@ -823,26 +822,17 @@ See [CICD.md](CICD.md). Key rules:
   `issues: write`. Keep that grant in the weekly reusable-workflow caller too;
   retain its `issues: write` for failure notifications. Reusable workflows
   cannot elevate the caller's token permissions.
-- Packages: RPM (Fedora 44/45), DEB (Ubuntu 24.04 and shared `ubuntu26`),
-  Windows `.exe` (PyInstaller one-file, no console), macOS `.app` bundle.
-  Build Ubuntu 26 on 26.04 and gate the test release on installing the same DEB
-  on 26.04 and 26.10; keep the native regression suite on both releases.
-  Naming includes version and build number consistently across platforms.
-- Full promotion requires one nonempty Linux asset per supported target.
-  Only a marked dependency-only test release may reuse Linux packages, and
-  only from the complete same-version stable set. Fail before replacing the
-  stable release on missing assets or download errors.
-- RPM artifacts include `RPMS/noarch/` and `SRPMS/` relative to the upload
-  root. Test-release validation and upload must select the binary in
-  `RPMS/noarch/` under each downloaded Fedora artifact, not its root.
-- Full releases publish the tested Fedora 44 SRPM. Copr rebuilds it for Fedora
-  44/45 x86_64 after same-repository release PR merges, with branch-scoped
-  credentials. Keep Copr optional and separate from GitHub release gates;
-  dependency-only releases carry the SRPM forward without rebuilding it.
+- GitHub packages only the Windows `.exe` and macOS `.app` archive. Require one
+  nonempty binary per platform and the correct manifest before publishing or
+  replacing a release. Never attach Linux assets, including from older releases.
+- Copr builds Fedora 44/45 x86_64 from the pinned release commit using
+  `.copr/Makefile`; Launchpad builds Ubuntu 24.04, 26.04, and 26.10 from signed
+  source uploads. Keep the native regression gates in RPM `%check` and Debian
+  packaging. Dependency-only GitHub releases do not rebuild the native packages.
   Declare the Copr environments on the jobs that read `COPR_CONFIG`; share the
   shell script rather than inheriting repository secrets in a reusable workflow.
 - Linux package support is limited to Fedora and Ubuntu. Keep the local
-  container build helper's Fedora targets aligned with the CI matrix.
+  container build helper's Fedora targets aligned with Copr.
 - PyInstaller spec: [aws_connect/project/aws-connect.spec](../aws_connect/project/aws-connect.spec)
   (entry point is `aws_connect/entrypoint.py`, which fixes `sys.path` for frozen
   builds). Use it via `pyinstaller --clean ...`.

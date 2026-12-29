@@ -15,14 +15,13 @@ import xml.etree.ElementTree as ET
 from fnmatch import fnmatchcase
 from pathlib import Path
 from shutil import copyfile, copytree
-from string import Template
 from types import ModuleType
 from unittest.mock import Mock, patch
 
 from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[1]
-HELP_DOCUMENTS = ("README.md", "INSTALLATION.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md")
+HELP_DOCUMENTS = ("README.md", "CONFIGURATION.md", "AWS_PERMISSIONS.md", "LICENSE.md")
 
 
 def load_script(name):
@@ -87,7 +86,7 @@ class BuildScriptTests(unittest.TestCase):
         self.assertRegex(dispatch, r"(?m)^      platforms:$")
         self.assertIn("type: choice", dispatch)
         self.assertIn("default: windows-macos", dispatch)
-        self.assertIn("options: [windows-macos, windows, macos, all]", dispatch)
+        self.assertIn("options: [windows-macos, windows, macos]", dispatch)
         prepare = re.search(r"(?ms)^  prepare:\n.*?(?=^  \S|\Z)", workflow).group()
         condition = prepare.split("    runs-on:", 1)[0]
         self.assertIn("github.event_name == 'workflow_dispatch'", condition)
@@ -130,24 +129,14 @@ class BuildScriptTests(unittest.TestCase):
                 ("windows-macos", {"build-windows", "build-macos"}),
                 ("windows", {"build-windows"}),
                 ("macos", {"build-macos"}),
-                ("all", {"build-rpm", "build-deb", "verify-ubuntu26-deb", "build-windows", "build-macos"}),
             ):
                 values = {
                     **context,
                     "github.ref": f"refs/heads/{branch}",
                     "inputs.platforms": platforms,
-                    "needs.build-deb.result": "success" if platforms == "all" else "skipped",
                 }
                 with self.subTest(branch=branch, platforms=platforms):
                     self.assertEqual({name for name in jobs if enabled(name, values)}, {"prepare", *selected})
-        for result in ("failure", "cancelled", "skipped"):
-            with self.subTest(deb_build_result=result):
-                self.assertFalse(
-                    enabled(
-                        "verify-ubuntu26-deb", {**context, "inputs.platforms": "all", "needs.build-deb.result": result}
-                    )
-                )
-
         for scheduled, event in ((False, "push"), (True, "schedule"), (True, "workflow_dispatch")):
             values = {
                 **context,
@@ -155,9 +144,7 @@ class BuildScriptTests(unittest.TestCase):
                 "inputs.scheduled": scheduled,
                 "inputs.platforms": "",
             }
-            if scheduled:
-                values.update({"needs.build-rpm.result": "skipped", "needs.build-deb.result": "skipped"})
-            else:
+            if not scheduled:
                 values.update(
                     {
                         "needs.release-merge.result": "success",
@@ -168,24 +155,10 @@ class BuildScriptTests(unittest.TestCase):
             with self.subTest(event=event, scheduled=scheduled):
                 expected = {"prepare", "build-windows", "build-macos", "create-test-release"}
                 if not scheduled:
-                    expected.update(
-                        {"release-merge", "build-rpm", "build-deb", "verify-ubuntu26-deb", "build-copr-test"}
-                    )
+                    expected.update({"release-merge", "build-copr-test"})
                     self.assertFalse(enabled("build-copr-test", {**values, "vars.COPR_ENABLED": ""}))
                 self.assertEqual({name for name in jobs if enabled(name, values)}, expected)
-                required = (
-                    ("prepare", "build-windows", "build-macos")
-                    if scheduled
-                    else (
-                        "prepare",
-                        "build-rpm",
-                        "build-deb",
-                        "verify-ubuntu26-deb",
-                        "build-windows",
-                        "build-macos",
-                    )
-                )
-                for name in required:
+                for name in ("prepare", "build-windows", "build-macos"):
                     for result in ("failure", "cancelled", "skipped", ""):
                         with self.subTest(job=name, result=result):
                             self.assertFalse(enabled("create-test-release", {**values, f"needs.{name}.result": result}))
@@ -219,7 +192,7 @@ class BuildScriptTests(unittest.TestCase):
         for name in ("Restore release baseline", "Store release baseline"):
             step = workflow.split(f"- name: {name}\n", 1)[1].split("\n      - name:", 1)[0]
             self.assertIn("if: github.event_name != 'workflow_dispatch' || inputs.scheduled == true", step)
-        prepare = workflow.split("\n  prepare:\n", 1)[1].split("\n  build-rpm:\n", 1)[0]
+        prepare = workflow.split("\n  prepare:\n", 1)[1].split("\n  build-windows:\n", 1)[0]
         self.assertIn(
             "ARTIFACT_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.scheduled != true }}", prepare
         )
@@ -265,61 +238,37 @@ class BuildScriptTests(unittest.TestCase):
         files = spec.split("%files", 1)[1].split("%changelog", 1)[0]
         self.assertIn("%{_datadir}/icons/hicolor/*/apps/aws-connect.png", files)
         self.assertIn("%{_datadir}/icons/hicolor/scalable/apps/aws-connect.svg", files)
-        workflow = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
-        for package, definition, target_literal in (
-            ("rpm", spec, '"%{buildroot}%{_datadir}/icons/hicolor"'),
-            ("deb", workflow, '"package-root/usr/share/icons/hicolor"'),
-        ):
-            with self.subTest(package=package):
-                blocks = [
-                    textwrap.dedent(block)
-                    for block in re.findall(r"<<'PY'\n(.*?)^[ \t]*PY[ \t]*$", definition, re.MULTILINE | re.DOTALL)
-                    if source in block
-                ]
-                self.assertEqual(len(blocks), 1)
-                destination = self.root / package / "usr/share/icons/hicolor"
-                script = blocks[0].replace(target_literal, repr(str(destination)))
-                result = subprocess.run(
-                    [sys.executable, "-c", script], cwd=self.root, capture_output=True, encoding="utf-8"
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                expected = {icon.relative_to(self.root / source) for icon in icons}
-                expected.add(Path("scalable/apps/aws-connect.svg"))
-                self.assertEqual(
-                    {path.relative_to(destination) for path in destination.rglob("*") if path.is_file()},
-                    expected,
-                )
-                for icon in icons:
-                    installed_icon = destination / icon.relative_to(self.root / source)
-                    self.assertEqual(installed_icon.read_bytes(), icon.read_bytes())
-                    if sys.platform != "win32":
-                        self.assertEqual(installed_icon.stat().st_mode & 0o777, 0o644)
-                installed_svg = destination / "scalable/apps/aws-connect.svg"
-                self.assertEqual(installed_svg.read_bytes(), scalable_icon.read_bytes())
-                if sys.platform != "win32":
-                    self.assertEqual(installed_svg.stat().st_mode & 0o777, 0o644)
-                empty_source = self.root / f"{package}-missing-icons"
-                empty_source.mkdir()
-                result = subprocess.run(
-                    [sys.executable, "-c", script], cwd=empty_source, capture_output=True, encoding="utf-8"
-                )
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("FileNotFoundError", result.stderr)
-                missing_svg = self.root / f"{package}-missing-svg"
-                copytree(self.root / source, missing_svg / source)
-                (missing_svg / source / "scalable/apps/aws-connect.svg").unlink()
-                result = subprocess.run(
-                    [sys.executable, "-c", script], cwd=missing_svg, capture_output=True, encoding="utf-8"
-                )
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("FileNotFoundError", result.stderr)
-                missing_pngs = self.root / f"{package}-missing-pngs"
-                svg_only = missing_pngs / source / "scalable/apps/aws-connect.svg"
-                svg_only.parent.mkdir(parents=True)
-                svg_only.write_bytes(scalable_icon.read_bytes())
-                result = subprocess.run(
-                    [sys.executable, "-c", script], cwd=missing_pngs, capture_output=True, encoding="utf-8"
-                )
+        destination = self.root / "rpm/usr/share/icons/hicolor"
+        script = (
+            spec.split("python3 - <<'PY'\n", 1)[1]
+            .split("\nPY", 1)[0]
+            .replace('"%{buildroot}%{_datadir}/icons/hicolor"', repr(str(destination)))
+        )
+        command = [sys.executable, "-c", script]
+        result = subprocess.run(command, cwd=self.root, capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        expected = {icon.relative_to(self.root / source): icon for icon in (*icons, scalable_icon)}
+        self.assertEqual(
+            {path.relative_to(destination) for path in destination.rglob("*") if path.is_file()}, expected.keys()
+        )
+        for path, original in expected.items():
+            installed = destination / path
+            self.assertEqual(installed.read_bytes(), original.read_bytes())
+            if sys.platform != "win32":
+                self.assertEqual(installed.stat().st_mode & 0o777, 0o644)
+
+        empty_source = self.root / "missing-icons"
+        empty_source.mkdir()
+        missing_svg = self.root / "missing-svg"
+        copytree(self.root / source, missing_svg / source)
+        (missing_svg / source / "scalable/apps/aws-connect.svg").unlink()
+        missing_pngs = self.root / "missing-pngs"
+        svg_only = missing_pngs / source / "scalable/apps/aws-connect.svg"
+        svg_only.parent.mkdir(parents=True)
+        svg_only.write_bytes(scalable_icon.read_bytes())
+        for directory in (empty_source, missing_svg, missing_pngs):
+            with self.subTest(directory=directory.name):
+                result = subprocess.run(command, cwd=directory, capture_output=True, encoding="utf-8")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("FileNotFoundError", result.stderr)
 
@@ -332,10 +281,9 @@ class BuildScriptTests(unittest.TestCase):
         self.assertRegex(spec, r"(?m)^License:\s+AGPL-3\.0-only$")
         files = spec.split("%files", 1)[1].split("%changelog", 1)[0]
         self.assertRegex(files, r"(?m)^%license LICENSE\.md$")
-        workflow = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
-        step = workflow.split("- name: Build DEB package", 1)[1].split("\n      - name:", 1)[0]
-        self.assertIn('--license "AGPL-3.0-only"', step)
-        self.assertIn("install -Dm0644 LICENSE.md package-root/usr/share/doc/aws-connect/LICENSE.md", step)
+        self.assertEqual((ROOT / "debian/docs").read_text(encoding="utf-8").splitlines(), ["LICENSE.md"])
+        self.assertIn("License: AGPL-3.0-only", (ROOT / "debian/copyright").read_text(encoding="utf-8"))
+        self.assertIn("dh_compress -XLICENSE.md", (ROOT / "debian/rules").read_text(encoding="utf-8"))
 
     def test_build_py_stages_canonical_help_documents(self):
         command = self._help_build_command()
@@ -435,7 +383,6 @@ class BuildScriptTests(unittest.TestCase):
                 "boto3/data/ec2/2016-11-15/resources-1.json",
                 "boto3/data/s3/2006-03-01/resources-1.json",
                 "aws_connect/docs/README.md",
-                "aws_connect/docs/INSTALLATION.md",
                 "aws_connect/docs/CONFIGURATION.md",
                 "aws_connect/docs/AWS_PERMISSIONS.md",
                 "aws_connect/docs/LICENSE.md",
@@ -610,50 +557,6 @@ class BuildScriptTests(unittest.TestCase):
             self.assertIn(f"include {name}", manifest)
         self.assertIn("include aws_connect/project/aws-connect.spec", manifest)
 
-    def test_deb_staging_validator_rejects_local_directories_and_changed_documentation(self):
-        workflow = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
-        step = workflow.split("- name: Build DEB package", 1)[1].split("\n      - name:", 1)[0]
-        script = textwrap.dedent(step.split("python3 - <<'PY'\n", 1)[1].split("\n          PY", 1)[0])
-        package = self.root / "package-root/usr/lib/python3/dist-packages/aws_connect"
-        package.mkdir(parents=True, exist_ok=True)
-        (package / "__init__.py").write_text("", encoding="utf-8")
-        for name in HELP_DOCUMENTS:
-            original = self.root / name
-            original.parent.mkdir(parents=True, exist_ok=True)
-            original.write_text(f"# {name}\n", encoding="utf-8")
-            staged = package / "docs" / name
-            staged.parent.mkdir(parents=True, exist_ok=True)
-            staged.write_bytes(original.read_bytes())
-        native_license = self.root / "package-root/usr/share/doc/aws-connect/LICENSE.md"
-        native_license.parent.mkdir(parents=True, exist_ok=True)
-        copyfile(self.root / "LICENSE.md", native_license)
-        launcher = self.root / "package-root/usr/bin/aws-connect"
-        launcher.parent.mkdir(parents=True, exist_ok=True)
-        launcher.write_text("#!/usr/bin/python3\n", encoding="utf-8")
-        script = "import sys\nsys.path.insert(0, '/usr/lib/python3/dist-packages')\n" + script
-        command = [sys.executable, "-c", script]
-        result = subprocess.run(command, cwd=self.root, capture_output=True, encoding="utf-8")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        local = self.root / "package-root/usr/local"
-        local.mkdir()
-        result = subprocess.run(command, cwd=self.root, capture_output=True, encoding="utf-8")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("/usr/local", result.stderr)
-        local.rmdir()
-        documents = [(self.root / name, package / "docs" / name) for name in HELP_DOCUMENTS]
-        documents.append((self.root / "LICENSE.md", native_license))
-        for original, staged in documents:
-            with self.subTest(document=staged.relative_to(self.root), state="changed"):
-                staged.write_text("Changed", encoding="utf-8")
-                result = subprocess.run(command, cwd=self.root, capture_output=True, encoding="utf-8")
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("AssertionError", result.stderr)
-            with self.subTest(document=staged.relative_to(self.root), state="missing"):
-                staged.unlink()
-                result = subprocess.run(command, cwd=self.root, capture_output=True, encoding="utf-8")
-                self.assertNotEqual(result.returncode, 0)
-            staged.write_bytes(original.read_bytes())
-
     def test_version_extraction_does_not_execute_source(self):
         (self.root / "aws_connect").mkdir()
         (self.root / "aws_connect" / "__version__.py").write_text(
@@ -751,32 +654,10 @@ class BuildScriptTests(unittest.TestCase):
         spec = (ROOT / "aws-connect.spec").read_text(encoding="utf-8")
         self.assertRegex(spec, r"(?m)^BuildRequires:\s+python3-devel\s+>=\s+3\.12$")
         self.assertRegex(spec, r"(?m)^Requires:\s+python3\s+>=\s+3\.12$")
-        build = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
-        self.assertIn('-d "python3 >= 3.12"', build)
+        debian = (ROOT / "debian/control").read_text(encoding="utf-8")
+        self.assertRegex(debian, r"(?m)^\s+python3 \(>= 3\.12\),$")
         manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
         self.assertIn("include aws-connect.spec", manifest)
-
-    def test_ubuntu_build_and_promotion_support_policy(self):
-        build = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
-        promotion = (ROOT / ".github/workflows/promote-packages.yml").read_text(encoding="utf-8")
-        for workflow in (build, promotion):
-            for retired in ("22.04", "2204", "25.10", "2510"):
-                self.assertNotIn(retired, workflow)
-        builder = re.search(r"(?ms)^  build-deb:\n.*?(?=^  \S|\Z)", build).group()
-        self.assertEqual(
-            re.findall(r'version: "([^"]+)"\n\s+tag: "([^"]+)"', builder), [("24.04", "2404"), ("26.04", "26")]
-        )
-        self.assertIn("name: deb-ubuntu${{ matrix.ubuntu.tag }}", builder)
-        verifier = re.search(r"(?ms)^  verify-ubuntu26-deb:\n.*?(?=^  \S|\Z)", build).group()
-        self.assertIn('ubuntu_version: ["26.04", "26.10"]', verifier)
-        self.assertIn("image: ubuntu:${{ matrix.ubuntu_version }}", verifier)
-        self.assertIn("name: deb-ubuntu26\n", verifier)
-        self.assertIn('apt-get install -y --no-install-recommends "${packages[0]}"', verifier)
-        self.assertIn("/usr/bin/python3 -I -m pytest tests", verifier)
-        release = build.split("\n  create-test-release:\n", 1)[1]
-        self.assertIn("name: deb-ubuntu2404\n", release)
-        self.assertIn("name: deb-ubuntu26\n", release)
-        self.assertNotRegex(release + promotion, r"deb-ubuntu26(?:04|10)\b|ubuntu26(?:04|10)_all\.deb")
 
     def test_native_login_dependencies_are_optional_for_system_sdk_packages(self):
         setup = ast.parse((ROOT / "setup.py").read_text(encoding="utf-8"))
@@ -801,17 +682,19 @@ class BuildScriptTests(unittest.TestCase):
             (ROOT / "MANIFEST.in").read_text(encoding="utf-8"),
         )
 
-    def test_fedora_build_and_promotion_support_policy(self):
+    def test_copr_builds_fedora_packages_from_pinned_source(self):
         build = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
         promotion = (ROOT / ".github/workflows/promote-packages.yml").read_text(encoding="utf-8")
-        self.assertIn("fedora_version: [44, 45]", build)
-        for workflow in (build, promotion):
-            for retired in (42, 43):
-                self.assertNotIn(f"fedora{retired}", workflow)
-                self.assertNotIn(f"fc{retired}", workflow)
-        for version in (44, 45):
-            self.assertIn(f"name: rpm-fedora{version}", build)
-            self.assertIn(f"aws-connect-{{version}}-*.fc{version}.noarch.rpm", promotion)
+        script = (ROOT / ".github/scripts/build-copr.sh").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"--chroot (\S+)", script), ["fedora-44-x86_64", "fedora-45-x86_64"])
+        self.assertIn("buildscm \\\n", script)
+        self.assertIn('--commit "$source_sha" --spec aws-connect.spec --method make_srpm', script)
+        self.assertIn("COPR_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}", build)
+        self.assertIn("COPR_SOURCE_SHA: ${{ needs.promote-packages.outputs.copr_source_sha }}", promotion)
+        self.assertIn(".target_commitish", promotion)
+        self.assertIn("[[ \"$DEPENDENCY_ONLY\" == 'false' ]]", promotion)
+        self.assertTrue((ROOT / ".copr/Makefile").is_file())
+        self.assertIn("include .copr/Makefile", (ROOT / "MANIFEST.in").read_text(encoding="utf-8"))
 
     def test_local_build_helper_matches_supported_fedora_targets(self):
         helper = (ROOT / ".github/scripts/build-helper.sh").read_text(encoding="utf-8")
@@ -1026,17 +909,14 @@ class BuildScriptTests(unittest.TestCase):
     def test_bundled_docs_trigger_builds_and_validation_but_other_docs_keep_skips(self):
         cases = (
             (["README.md"], True),
-            (["INSTALLATION.md"], True),
             (["CONFIGURATION.md"], True),
             (["AWS_PERMISSIONS.md"], True),
             (["LICENSE.md"], True),
             ([".github/CICD.md", "README.md"], True),
-            ([".github/CICD.md", "INSTALLATION.md"], True),
             ([".github/CICD.md", "CONFIGURATION.md"], True),
             ([".github/CICD.md", "AWS_PERMISSIONS.md"], True),
             ([".github/CICD.md", "LICENSE.md"], True),
             ([".gitignore", "README.md"], True),
-            ([".gitignore", "INSTALLATION.md"], True),
             ([".gitignore", "CONFIGURATION.md"], True),
             ([".gitignore", "LICENSE.md"], True),
             ([".github/CICD.md", ".github/QUICKREF.md"], False),
@@ -1150,7 +1030,6 @@ class BuildScriptTests(unittest.TestCase):
         builds = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
         for name, workflow, interpreter in (
             ("validate-python", validation, "python"),
-            ("build-deb", builds, ".build-venv/bin/python"),
             ("build-windows", builds, "python"),
             ("build-macos", builds, "python3"),
         ):
@@ -1163,17 +1042,21 @@ class BuildScriptTests(unittest.TestCase):
                 self.assertIn(tests, job)
                 self.assertLess(job.index(install), job.index(tests))
                 self.assertIn("QT_QPA_PLATFORM: offscreen", job)
-        rpm_job = re.search(r"(?ms)^  build-rpm:\n.*?(?=^  \S|\Z)", builds).group()
         spec = (ROOT / "aws-connect.spec").read_text(encoding="utf-8")
+        debian = (ROOT / "debian/control").read_text(encoding="utf-8").split("\nRules-Requires-Root:", 1)[0]
         for package in ("python3-pytest", "python3-setuptools", "python3-pyqt6", "python3-boto3", "python3-botocore"):
             with self.subTest(package=package):
-                self.assertIn(package, rpm_job)
                 self.assertRegex(spec, rf"(?m)^BuildRequires: {re.escape(package)}$")
+                self.assertIn(package, debian)
+        self.assertIn("%pytest tests", spec)
+        self.assertIn("python3 -m pytest tests", (ROOT / "debian/rules").read_text(encoding="utf-8"))
 
     def test_promotion_release_selection_separates_gh_slurp_from_jq(self):
         workflow = (ROOT / ".github/workflows/promote-packages.yml").read_text(encoding="utf-8")
         step = workflow.split("- name: Download packages from test pre-release", 1)[1].split("\n      - name:", 1)[0]
-        selection = step.split("TEST_TAG=$(", 1)[1].split('\n          if [ -z "$TEST_TAG" ]; then', 1)[0].strip()
+        selection = (
+            step.split("TEST_RELEASE=$(", 1)[1].split('\n          if [ -z "$TEST_RELEASE" ]; then', 1)[0].strip()
+        )
         self.assertTrue(selection.endswith(")"))
         lexer = shlex.shlex(selection[:-1].replace("\\\n", " "), posix=True, punctuation_chars="|")
         lexer.whitespace_split = True
@@ -1188,117 +1071,35 @@ class BuildScriptTests(unittest.TestCase):
         self.assertLess(separator, len(tokens))
         query = tokens[separator + 1 :]
         self.assertEqual(query[0], "jq")
-        self.assertIn("-r", query)
+        self.assertIn("-c", query)
         self.assertIn("--arg", query)
         self.assertIn("v${VERSION}-test.", query)
         self.assertIn("select(.prerelease and (.draft | not))", query[-1])
         self.assertIn("startswith($prefix)", query[-1])
-        self.assertIn("max_by(.published_at).tag_name // empty", query[-1])
+        self.assertIn("max_by(.published_at) // empty", query[-1])
         self.assertIn("set -o pipefail", step)
 
-    def test_test_release_selects_binary_rpms_from_downloaded_artifact_layout(self):
-        workflow = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
-        release = workflow.split("\n  create-test-release:\n", 1)[1]
-        downloads = dict(re.findall(r"(?m)^          name: (rpm-fedora\d+)\n          path: (.+)$", release))
-        package_paths = re.search(r"(?ms)^ +RPM_FILES=\(\n(.*?)^ +\)$", release).group(1)
-        version, build_number = "1.2.3", "7"
-        for target in (44, 45):
-            prefix = f"aws-connect-{version}-{build_number}.fc{target}"
-            destination = self.root / downloads[f"rpm-fedora{target}"]
-            binary = destination / "RPMS" / "noarch" / f"{prefix}.noarch.rpm"
-            source = destination / "SRPMS" / f"{prefix}.src.rpm"
-            for package in (source, binary):
-                package.parent.mkdir(parents=True, exist_ok=True)
-                package.write_bytes(b"rpm")
-        selected = [
-            self.root / Template(path).substitute(VERSION=version, BUILD_NUMBER=build_number)
-            for path in shlex.split(package_paths)
-        ]
-        self.assertCountEqual(selected, self.root.rglob("*.noarch.rpm"))
-
-    def test_promotion_requires_complete_linux_packages_from_one_release(self):
-        workflow = (ROOT / ".github/workflows/promote-packages.yml").read_text(encoding="utf-8")
-        step = workflow.split("- name: Download packages from test pre-release", 1)[1].split("\n      - name:", 1)[0]
-        script = textwrap.dedent(step.split("<<'PY'\n", 1)[1].split("\n          PY", 1)[0])
-        program = self.root / "download_linux.py"
-        program.write_text(script, encoding="utf-8")
-        version, test_tag, stable_tag = "1.2.3", "v1.2.3-test.5", "v1.2.3"
-        rpm44 = "aws-connect-1.2.3-5.fc44.noarch.rpm"
-        srpm44 = "aws-connect-1.2.3-5.fc44.src.rpm"
-        rpm45 = "aws-connect-1.2.3-5.fc45.noarch.rpm"
-        ubuntu24 = "aws-connect_1.2.3-5ubuntu2404_all.deb"
-        ubuntu26 = "aws-connect_1.2.3-5ubuntu26_all.deb"
-        complete = {name: b"package" for name in (rpm44, rpm45, ubuntu24, ubuntu26)}
-        marker = "<!-- aws-connect: dependency-only -->"
+    def test_github_releases_only_attach_desktop_binaries_and_the_manifest(self):
         build = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
-        self.assertIn(f"printf '\\n{marker}\\n' >> release-notes.md", build)
-
-        def promote(downloaded, *, dependency_only=False, test_assets=(), sources=(), draft=False, fail_download=False):
-            body = f"Test release\n\n{marker}\n" if dependency_only else None
-            selected = test_assets if dependency_only else (*test_assets, *sources)
-            metadata = {
-                test_tag: {"body": body, "assets": [{"name": name} for name in selected]},
-                stable_tag: {"isDraft": draft, "isPrerelease": False, "assets": [{"name": name} for name in sources]},
-            }
-            source = stable_tag if dependency_only else test_tag
-
-            def view(command, *, encoding):
-                self.assertEqual(command[:3], ["gh", "release", "view"])
-                if command[3] == stable_tag:
-                    self.assertTrue(dependency_only, "must not fall back to stable on an incomplete full build")
-                return json.dumps(metadata[command[3]])
-
-            with tempfile.TemporaryDirectory(dir=self.root) as directory:
-                root = Path(directory)
-                outputs = root / "github-output"
-
-                def download(command, *, check):
-                    self.assertTrue(check)
-                    self.assertEqual(command[:6], ["gh", "release", "download", source, "--dir", directory])
-                    patterns = command[7::2]
-                    for name, contents in downloaded.items():
-                        if any(fnmatchcase(name, pattern) for pattern in patterns):
-                            (root / name).write_bytes(contents)
-                    if fail_download:
-                        raise subprocess.CalledProcessError(1, command)
-
-                with (
-                    patch.dict("os.environ", {"GITHUB_OUTPUT": str(outputs)}),
-                    patch.object(sys, "argv", [str(program), version, test_tag, directory]),
-                    patch("subprocess.check_output", side_effect=view),
-                    patch("subprocess.run", side_effect=download),
-                ):
-                    runpy.run_path(str(program), run_name="__main__")
-                return tuple(path.name for path in root.glob("*.src.rpm")), (
-                    outputs.read_text(encoding="utf-8") if outputs.exists() else ""
-                )
-
-        self.assertEqual(promote(complete), ((), ""))
-        with_source = {**complete, srpm44: b"source"}
-        self.assertEqual(promote(with_source, sources=(srpm44,)), ((srpm44,), f"copr_source={srpm44}\n"))
-        self.assertEqual(promote(with_source, sources=(srpm44,), dependency_only=True), ((srpm44,), ""))
-        with self.assertRaisesRegex(SystemExit, "expected a single source RPM matching"):
-            promote(with_source, sources=(srpm44, srpm44.replace("-5.", "-4.")))
-        with self.assertRaisesRegex(SystemExit, "missing or empty source RPM"):
-            promote({**complete, srpm44: b""}, sources=(srpm44,))
-        for missing in (rpm45, ubuntu26):
-            for dependency_only in (False, True):
-                with self.subTest(missing=missing, dependency_only=dependency_only):
-                    with self.assertRaisesRegex(SystemExit, "expected exactly one nonempty Linux package"):
-                        promote(
-                            {name: data for name, data in complete.items() if name != missing},
-                            dependency_only=dependency_only,
-                        )
-        with self.assertRaisesRegex(SystemExit, "ubuntu26_all.deb"):
-            promote({**complete, ubuntu26: b""})
-        with self.assertRaisesRegex(SystemExit, "fc44.noarch.rpm"):
-            promote({**complete, "aws-connect-1.2.3-4.fc44.noarch.rpm": b"another build"})
-        with self.assertRaises(subprocess.CalledProcessError):
-            promote(complete, fail_download=True)
-        with self.assertRaisesRegex(SystemExit, "unexpectedly contains Linux packages"):
-            promote(complete, dependency_only=True, test_assets=(rpm44,))
-        with self.assertRaisesRegex(SystemExit, "unpublished or test release"):
-            promote(complete, dependency_only=True, draft=True)
+        promotion = (ROOT / ".github/workflows/promote-packages.yml").read_text(encoding="utf-8")
+        for workflow in (build, promotion):
+            self.assertNotRegex(workflow, r"\brpmbuild\b|\bfpm\b")
+            invocation = re.search(r"(?m)^          gh release create .*$", workflow.replace("\\\n", " ")).group()
+            tokens = shlex.split(invocation)
+            self.assertEqual(
+                tokens[-3:],
+                [
+                    "${EXE_FILES[0]}",
+                    "${MAC_FILES[0]}",
+                    "./packages/dep-versions.json" if workflow == promotion else "dep-versions.json",
+                ],
+            )
+        download = re.search(r'gh release download "\$TEST_TAG" .*', promotion.replace("\\\n", " ")).group()
+        tokens = shlex.split(download)
+        self.assertEqual(
+            [tokens[index + 1] for index, option in enumerate(tokens) if option == "--pattern"],
+            ["*.exe", "*-macos.app.zip", "dep-versions.json"],
+        )
 
     def test_release_workflows_require_captured_metadata(self):
         build = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
@@ -1312,19 +1113,19 @@ class BuildScriptTests(unittest.TestCase):
             artifact = job.split(f"- name: Upload {'Windows' if platform == 'windows' else 'macOS'} artifact", 1)[1]
             self.assertIn(f"component-versions-{platform}.json", artifact)
             self.assertIn("if-no-files-found: error", artifact)
-        self.assertEqual(build.count("ref: ${{ needs.prepare.outputs.source_sha }}"), 7)
+        self.assertEqual(build.count("ref: ${{ needs.prepare.outputs.source_sha }}"), 4)
         self.assertIn('--baseline-tag "$BASELINE_TAG"', build)
         self.assertIn("name: release-baseline", build)
-        release = build.split("- name: Create Test Release and Upload RPMs", 1)[1]
+        release = build.split("- name: Publish desktop test release", 1)[1]
         self.assertIn("release_versions.py assemble", release)
         self.assertIn("release_versions.py render", release)
-        self.assertIn('"${MAC_FILES[@]}" dep-versions.json', release)
+        self.assertIn('"${MAC_FILES[0]}" dep-versions.json', release)
         self.assertNotIn("VERSION_REPORT", build)
         self.assertIn("baseline_tag: ${{ needs.check-dependencies.outputs.baseline_tag }}", weekly)
         self.assertIn("ref: ${{ needs.check-dependencies.outputs.source_sha }}", weekly)
         self.assertNotIn("save-dep-versions:", weekly)
         self.assertNotIn("gh release upload", weekly)
-        download = next(line for line in promotion.splitlines() if '--pattern "dep-versions.json"' in line)
+        download = next(line for line in promotion.splitlines() if "--pattern dep-versions.json" in line)
         self.assertNotIn("|| true", download)
         self.assertNotIn("2>/dev/null", download)
         self.assertLess(promotion.index("release_versions.py render"), promotion.index("gh release delete"))
@@ -1350,8 +1151,7 @@ class BuildScriptTests(unittest.TestCase):
             self.test_branch_builds_skip_release_metadata_and_keep_downloadable_artifacts()
             self.test_packages_require_python312()
             self.test_pr_installs_qt_shared_libraries_before_tests()
-            self.test_ubuntu_build_and_promotion_support_policy()
-            self.test_fedora_build_and_promotion_support_policy()
+            self.test_copr_builds_fedora_packages_from_pinned_source()
             self.test_local_build_helper_matches_supported_fedora_targets()
             self.test_linux_ci_covers_python312_and315()
             self.test_required_validate_check_aggregates_matrix_results()
