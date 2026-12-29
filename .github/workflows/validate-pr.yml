@@ -58,7 +58,6 @@ jobs:
               - 'pyproject.toml'
               - 'MANIFEST.in'
               - '.github/workflows/validate-pr.yml'
-              - '.github/workflows/build-copr.yml'
               - '.github/workflows/build-packages.yml'
               - '.github/workflows/lint-workflows.yml'
               - '.github/workflows/promote-packages.yml'
