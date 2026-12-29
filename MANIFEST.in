@@ -1,4 +1,5 @@
 recursive-include tests *.py
+recursive-include debian *
 include README.md
 include INSTALLATION.md
 include CONFIGURATION.md
@@ -9,14 +10,17 @@ recursive-include aws_connect/project/hooks *.py
 include AWS_PERMISSIONS.md
 include LICENSE.md
 include .github/scripts/build-helper.sh
+include .github/scripts/build_ppa_source.py
 include .github/scripts/sync_version.py
 include .github/scripts/inject_build_number.py
 include .github/scripts/check_dependency_versions.py
 include .github/scripts/release_versions.py
 include .github/workflows/auto-bump-dev.yml
+include .github/workflows/build-copr.yml
 include .github/workflows/build-packages.yml
 include .github/workflows/lint-workflows.yml
 include .github/workflows/promote-packages.yml
+include .github/workflows/publish-ppa.yml
 include .github/workflows/validate-pr.yml
 include .github/workflows/weekly-dependency-build.yml
 recursive-include aws_connect/project/assets *

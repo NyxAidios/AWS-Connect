@@ -6,6 +6,7 @@ import runpy
 import shlex
 import subprocess
 import sys
+import tarfile
 import tempfile
 import textwrap
 import tomllib
@@ -111,15 +112,17 @@ class BuildScriptTests(unittest.TestCase):
             "github.event.pull_request.head.repo.full_name": "",
             "inputs.scheduled": False,
             "inputs.platforms": "windows-macos",
+            "vars.COPR_ENABLED": "true",
             **{f"needs.{name}.result": "success" for name in jobs},
         }
 
         def enabled(name, values):
             condition = conditions[name].replace("always()", "True")
-            condition = re.sub(r"\btrue\b", "True", condition)
-            condition = re.sub(r"\bfalse\b", "False", condition)
             condition = re.sub(
-                r"\b(?:github|inputs|needs)\.[\w.-]+", lambda match: repr(values[match.group()]), condition
+                r"(?<!['\"])\b(true|false)\b(?!['\"])", lambda match: match.group().capitalize(), condition
+            )
+            condition = re.sub(
+                r"\b(?:github|inputs|needs|vars)\.[\w.-]+", lambda match: repr(values[match.group()]), condition
             )
             return eval(condition.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})
 
@@ -161,7 +164,8 @@ class BuildScriptTests(unittest.TestCase):
             with self.subTest(event=event, scheduled=scheduled):
                 expected = {"prepare", "build-windows", "build-macos", "create-test-release"}
                 if not scheduled:
-                    expected.update({"build-rpm", "build-deb", "verify-ubuntu26-deb"})
+                    expected.update({"build-rpm", "build-deb", "verify-ubuntu26-deb", "build-copr-test"})
+                    self.assertFalse(enabled("build-copr-test", {**values, "vars.COPR_ENABLED": ""}))
                 self.assertEqual({name for name in jobs if enabled(name, values)}, expected)
                 required = (
                     ("prepare", "build-windows", "build-macos")
@@ -819,9 +823,11 @@ class BuildScriptTests(unittest.TestCase):
         validation = (ROOT / ".github/workflows/validate-pr.yml").read_text(encoding="utf-8")
         for name in (
             "auto-bump-dev",
+            "build-copr",
             "build-packages",
             "lint-workflows",
             "promote-packages",
+            "publish-ppa",
             "validate-pr",
             "weekly-dependency-build",
         ):
@@ -836,6 +842,51 @@ class BuildScriptTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 workflow = (ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
                 self.assertEqual(re.findall(r"python-version: '([^']+)'", workflow), ["3.15"] * count)
+
+    def test_ppa_source_uploads_use_the_same_snapshot_and_target_each_series(self):
+        ppa = load_script("build_ppa_source")
+        snapshot = self.root / "snapshot"
+        (snapshot / "aws_connect").mkdir(parents=True)
+        (snapshot / "aws_connect" / "__version__.py").write_text('__version__ = "1.2.3"\n', encoding="utf-8")
+        (snapshot / "debian").mkdir()
+        commit = "abc123"
+        builds = {}
+        output = self.root / "uploads"
+
+        def build(command, *, cwd, check, stdout=None):
+            self.assertTrue(check)
+            if command[:2] == ["git", "archive"]:
+                self.assertEqual(command[-1], commit)
+                with tarfile.open(fileobj=stdout, mode="w") as archive:
+                    for child in snapshot.iterdir():
+                        archive.add(child, arcname=child.name)
+                return
+
+            self.assertEqual(command[0], "dpkg-buildpackage")
+            self.assertTrue({"-S", "-us", "-uc"}.issubset(command))
+            changelog = (cwd / "debian" / "changelog").read_text(encoding="utf-8")
+            match = re.match(r"aws-connect \((.+)\) (\w+); urgency=medium", changelog)
+            version, series = match.groups()
+            self.assertIn(f"from commit {commit}", changelog)
+            self.assertIn("<ppa@example.com>", changelog)
+            builds[series] = version
+            for suffix in (".dsc", ".tar.xz", "_source.buildinfo", "_source.changes"):
+                (cwd.parent / f"aws-connect_{version}{suffix}").write_text(series, encoding="utf-8")
+
+        with (
+            patch.object(ppa.subprocess, "check_output", return_value=f"{commit} 1760000000"),
+            patch.object(ppa.subprocess, "run", side_effect=build),
+        ):
+            ppa.build_sources("8.2", "ppa@example.com", output)
+
+        self.assertEqual(
+            builds,
+            {"noble": "1.2.3+ppa8.2~24.04", "resolute": "1.2.3+ppa8.2~26.04", "stonking": "1.2.3+ppa8.2~26.10"},
+        )
+        self.assertEqual(
+            {path.parent.name: path.read_text(encoding="utf-8") for path in output.glob("*/*_source.changes")},
+            {series: series for series in builds},
+        )
 
     def test_pr_quality_checks_run_before_promotion_to_test(self):
         validation = (ROOT / ".github/workflows/validate-pr.yml").read_text(encoding="utf-8")
@@ -902,6 +953,7 @@ class BuildScriptTests(unittest.TestCase):
             ([".github/CICD.md", ".github/QUICKREF.md"], False),
             ([".gitignore"], False),
             (["aws_connect/app.py"], True),
+            (["debian/control"], True),
             (["tests/test_help.py"], True),
         )
 
@@ -920,6 +972,7 @@ class BuildScriptTests(unittest.TestCase):
             ("auto-bump-dev", "push"),
             ("build-packages", "pull_request"),
             ("promote-packages", "pull_request"),
+            ("publish-ppa", "pull_request"),
         ):
             text = (ROOT / f".github/workflows/{workflow}.yml").read_text(encoding="utf-8")
             event_block = re.search(rf"(?ms)^  {event}:\n.*?(?=^  \S|\Z)", text).group()
@@ -1082,6 +1135,7 @@ class BuildScriptTests(unittest.TestCase):
         program.write_text(script, encoding="utf-8")
         version, test_tag, stable_tag = "1.2.3", "v1.2.3-test.5", "v1.2.3"
         rpm44 = "aws-connect-1.2.3-5.fc44.noarch.rpm"
+        srpm44 = "aws-connect-1.2.3-5.fc44.src.rpm"
         rpm45 = "aws-connect-1.2.3-5.fc45.noarch.rpm"
         ubuntu24 = "aws-connect_1.2.3-5ubuntu2404_all.deb"
         ubuntu26 = "aws-connect_1.2.3-5ubuntu26_all.deb"
@@ -1090,11 +1144,12 @@ class BuildScriptTests(unittest.TestCase):
         build = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
         self.assertIn(f"printf '\\n{marker}\\n' >> release-notes.md", build)
 
-        def promote(downloaded, *, dependency_only=False, test_assets=(), draft=False, fail_download=False):
+        def promote(downloaded, *, dependency_only=False, test_assets=(), sources=(), draft=False, fail_download=False):
             body = f"Test release\n\n{marker}\n" if dependency_only else None
+            selected = test_assets if dependency_only else (*test_assets, *sources)
             metadata = {
-                test_tag: {"body": body, "assets": [{"name": name} for name in test_assets]},
-                stable_tag: {"isDraft": draft, "isPrerelease": False},
+                test_tag: {"body": body, "assets": [{"name": name} for name in selected]},
+                stable_tag: {"isDraft": draft, "isPrerelease": False, "assets": [{"name": name} for name in sources]},
             }
             source = stable_tag if dependency_only else test_tag
 
@@ -1105,6 +1160,8 @@ class BuildScriptTests(unittest.TestCase):
                 return json.dumps(metadata[command[3]])
 
             with tempfile.TemporaryDirectory(dir=self.root) as directory:
+                root = Path(directory)
+                outputs = root / "github-output"
 
                 def download(command, *, check):
                     self.assertTrue(check)
@@ -1112,19 +1169,29 @@ class BuildScriptTests(unittest.TestCase):
                     patterns = command[7::2]
                     for name, contents in downloaded.items():
                         if any(fnmatchcase(name, pattern) for pattern in patterns):
-                            (Path(directory) / name).write_bytes(contents)
+                            (root / name).write_bytes(contents)
                     if fail_download:
                         raise subprocess.CalledProcessError(1, command)
 
                 with (
+                    patch.dict("os.environ", {"GITHUB_OUTPUT": str(outputs)}),
                     patch.object(sys, "argv", [str(program), version, test_tag, directory]),
                     patch("subprocess.check_output", side_effect=view),
                     patch("subprocess.run", side_effect=download),
                 ):
                     runpy.run_path(str(program), run_name="__main__")
+                return tuple(path.name for path in root.glob("*.src.rpm")), (
+                    outputs.read_text(encoding="utf-8") if outputs.exists() else ""
+                )
 
-        promote(complete)
-        promote(complete, dependency_only=True)
+        self.assertEqual(promote(complete), ((), ""))
+        with_source = {**complete, srpm44: b"source"}
+        self.assertEqual(promote(with_source, sources=(srpm44,)), ((srpm44,), f"copr_source={srpm44}\n"))
+        self.assertEqual(promote(with_source, sources=(srpm44,), dependency_only=True), ((srpm44,), ""))
+        with self.assertRaisesRegex(SystemExit, "expected a single source RPM matching"):
+            promote(with_source, sources=(srpm44, srpm44.replace("-5.", "-4.")))
+        with self.assertRaisesRegex(SystemExit, "missing or empty source RPM"):
+            promote({**complete, srpm44: b""}, sources=(srpm44,))
         for missing in (rpm45, ubuntu26):
             for dependency_only in (False, True):
                 with self.subTest(missing=missing, dependency_only=dependency_only):

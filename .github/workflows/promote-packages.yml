@@ -29,6 +29,8 @@ jobs:
        github.event.pull_request.head.repo.full_name == github.repository &&
        github.event.pull_request.head.ref == 'test')
     runs-on: ubuntu-latest
+    outputs:
+      copr_source_url: ${{ steps.create_release.outputs.copr_source_url }}
 
     steps:
       - name: Checkout code
@@ -72,6 +74,7 @@ jobs:
 
           python3 - "$VERSION" "$TEST_TAG" ./packages <<'PY'
           import json
+          import os
           import subprocess
           import sys
           from pathlib import Path
@@ -86,12 +89,13 @@ jobs:
           version, test_tag, destination = sys.argv[1:]
           test_release = release_metadata(test_tag, "body,assets")
           linux_tag = test_tag
+          linux_release = test_release
           if "<!-- aws-connect: dependency-only -->" in (test_release["body"] or "").splitlines():
               if any(asset["name"].endswith((".rpm", ".deb")) for asset in test_release["assets"]):
                   raise SystemExit(f"Dependency-only test release {test_tag} unexpectedly contains Linux packages")
               linux_tag = f"v{version}"
-              stable = release_metadata(linux_tag, "isDraft,isPrerelease")
-              if stable["isDraft"] or stable["isPrerelease"]:
+              linux_release = release_metadata(linux_tag, "isDraft,isPrerelease,assets")
+              if linux_release["isDraft"] or linux_release["isPrerelease"]:
                   raise SystemExit(f"Cannot carry forward Linux packages from an unpublished or test release: {linux_tag}")
               print(f"Carrying forward Linux packages from stable release: {linux_tag}", flush=True)
 
@@ -113,6 +117,24 @@ jobs:
                   invalid.append(pattern)
           if invalid:
               raise SystemExit(f"{linux_tag}: expected exactly one nonempty Linux package per target; check {', '.join(invalid)}")
+
+          source_assets = [asset["name"] for asset in linux_release["assets"] if asset["name"].endswith(".src.rpm")]
+          if source_assets:
+              rpm44 = next(Path(destination).glob(patterns[0]))
+              source_name = rpm44.name.removesuffix(".noarch.rpm") + ".src.rpm"
+              if source_assets != [source_name]:
+                  raise SystemExit(f"{linux_tag}: expected a single source RPM matching {rpm44.name}")
+              subprocess.run(
+                  ["gh", "release", "download", linux_tag, "--dir", destination, "--pattern", source_name], check=True,
+              )
+              source = Path(destination) / source_name
+              if not source.is_file() or not source.stat().st_size:
+                  raise SystemExit(f"{linux_tag}: missing or empty source RPM: {source_name}")
+              if linux_tag == test_tag:
+                  with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                      print(f"copr_source={source_name}", file=output)
+          else:
+              print(f"::notice::{linux_tag} has no source RPM. No new stable Copr build will be submitted.")
           PY
 
           echo "Downloaded packages:"
@@ -122,9 +144,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TEST_TAG: ${{ steps.download.outputs.test_tag }}
+          COPR_SOURCE: ${{ steps.download.outputs.copr_source }}
         run: |
           VERSION="${{ steps.get_version.outputs.version }}"
-          RELEASE="${{ steps.get_version.outputs.release }}"
           TAG="v${VERSION}"
 
             # Create release notes
@@ -134,6 +156,7 @@ jobs:
 
           # Find RPM and DEB files into arrays
           mapfile -t RPM_FILES < <(find ./packages -name "*.noarch.rpm" -type f)
+          mapfile -t SRPM_FILES < <(find ./packages -name "*.src.rpm" -type f)
           mapfile -t DEB_FILES < <(find ./packages -name "*.deb" -type f)
           mapfile -t EXE_FILES < <(find ./packages -name "*.exe" -type f)
           mapfile -t MAC_FILES < <(find ./packages -name "*-macos.app.zip" -type f)
@@ -152,7 +175,12 @@ jobs:
             --title "Release ${VERSION}" \
             --notes-file release-notes.md \
             --latest \
-            "${RPM_FILES[@]}" "${DEB_FILES[@]}" "${EXE_FILES[@]}" "${MAC_FILES[@]}" ./packages/dep-versions.json
+            "${RPM_FILES[@]}" "${SRPM_FILES[@]}" "${DEB_FILES[@]}" "${EXE_FILES[@]}" "${MAC_FILES[@]}" ./packages/dep-versions.json
+
+          if [[ -n "$COPR_SOURCE" ]]; then
+            printf 'copr_source_url=%s/%s/releases/download/%s/%s\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$TAG" "$COPR_SOURCE" >> "$GITHUB_OUTPUT"
+          fi
 
           echo "Release URL: $(gh release view ${TAG} --json url -q .url)"
         id: create_release
@@ -178,3 +206,14 @@ jobs:
               repo: context.repo.repo,
               body: `✅ Production Release ${version} has been published!\n\n[View Release](https://github.com/${context.repo.owner}/${context.repo.repo}/releases/tag/${tag})\n\nThis release includes RPMs, DEBs, and desktop executables from the test pre-release.`
             });
+
+  build-copr-stable:
+    needs: promote-packages
+    if: >-
+      github.event_name == 'pull_request' &&
+      vars.COPR_ENABLED == 'true' &&
+      needs.promote-packages.outputs.copr_source_url != ''
+    permissions: {}
+    uses: ./.github/workflows/build-copr.yml
+    with:
+      source-url: ${{ needs.promote-packages.outputs.copr_source_url }}

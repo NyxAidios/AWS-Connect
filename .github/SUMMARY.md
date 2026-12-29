@@ -74,6 +74,10 @@ for the complete release procedure.
  - Attaches all RPM, DEB, Windows EXE, and macOS app zip packages to release
  - Comments on PR with release link
 
+#### **build-copr.yml** - Fedora Copr repositories
+- Optionally rebuilds the tested Fedora source RPM in the [test or stable Copr channel](CICD.md#publishing-fedora-packages-with-copr)
+- Runs after a qualifying release PR merge, without changing GitHub release gates
+
 Build/promotion PR comments use `pull-requests: write`; package build jobs use
 `contents: read`, while release publishing uses `contents: write`. The weekly
 reusable-workflow caller grants both write scopes, plus
@@ -170,6 +174,7 @@ aws-connect/
 │   │   ├── auto-bump-dev.yml     # Increment patch on eligible dev pushes
 │   │   ├── validate-pr.yml       # Pre-merge validation
 │   │   ├── lint-workflows.yml    # Check workflow changes
+│   │   ├── build-copr.yml        # Publish Fedora RPMs to Copr
 │   │   ├── build-packages.yml    # Test releases and manual branch artifacts
 │   │   └── promote-packages.yml  # Promote packages on main merge
 │   ├── CICD.md                   # Full CI/CD documentation
@@ -246,6 +251,7 @@ sudo apt install ./aws-connect_0.2.18-1ubuntu2404_all.deb
 Follow the [GitHub setup steps](CICD.md#setting-up-github-for-this-repository) to
 publish the branches, configure Actions and branch rules, and verify the first
 release through `dev` -> `test` -> `main`.
+For Ubuntu APT repositories, see the [Launchpad setup guide](LAUNCHPAD.md).
 
 ## Maintenance
 

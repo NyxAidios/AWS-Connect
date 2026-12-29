@@ -281,6 +281,10 @@ Never hardcode `~/.config` or `/`‑joined paths. Use the platform helpers in
   empty directories and symlinks, before packaging; keep the executable staging
   regression aligned. Legacy DEB upgrades may warn about non-empty old directories;
   never add recursive cleanup or rewrite dpkg's database to suppress those warnings.
+- Launchpad uses `debian/` and native Ubuntu build dependencies. Keep its
+  launcher, Help, license, icons, and regression suite aligned with the GitHub
+  DEB. The PPA workflow signs source uploads only after same-repository release
+  PR merges, with branch-scoped credentials; manual runs prepare unsigned bundles.
 - Linux RPM/DEB installs stage every PNG from
   `aws_connect/project/assets/icons/hicolor/<size>/apps/aws-connect.png` into
   `/usr/share/icons/hicolor/<size>/apps/aws-connect.png` with mode `0644`.
@@ -826,6 +830,10 @@ See [CICD.md](CICD.md). Key rules:
 - RPM artifacts include `RPMS/noarch/` and `SRPMS/` relative to the upload
   root. Test-release validation and upload must select the binary in
   `RPMS/noarch/` under each downloaded Fedora artifact, not its root.
+- Full releases publish the tested Fedora 44 SRPM. Copr rebuilds it for Fedora
+  44/45 x86_64 after same-repository release PR merges, with branch-scoped
+  credentials. Keep Copr optional and separate from GitHub release gates;
+  dependency-only releases carry the SRPM forward without rebuilding it.
 - Linux package support is limited to Fedora and Ubuntu. Keep the local
   container build helper's Fedora targets aligned with the CI matrix.
 - PyInstaller spec: [aws_connect/project/aws-connect.spec](../aws_connect/project/aws-connect.spec)

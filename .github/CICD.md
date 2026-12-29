@@ -456,6 +456,9 @@ the reusable weekly dependency workflow.
 
 **Release-build actions:**
 - Builds RPM packages for Fedora 44 and 45
+- Publishes the matching Fedora 44 source RPM with full test releases. When
+  enabled, [Copr](#publishing-fedora-packages-with-copr) uses it to rebuild the
+  test RPMs in a separate job after GitHub's Fedora checks pass.
 - Builds Ubuntu 24.04 and shared Ubuntu 26 DEBs; installs and checks the shared DEB on both 26.04 and 26.10
 - Builds Windows 11 single-file executable
 - Builds macOS single-file executable
@@ -526,6 +529,8 @@ Replace `RUN_ID` with the run's ID. The updated workflow must first be pushed to
   separate Ubuntu 26 builds need a fresh full build before promotion.
 - Creates GitHub Release with semantic version tag
 - Attaches the verified RPMs, DEBs, Windows EXE, and macOS app ZIP to the release
+- Carries forward the matching Fedora 44 source RPM when present. Copr rebuilds
+  it for the stable channel after successful promotion of a full test release.
 - Requires a complete `dep-versions.json` manifest belonging to the selected
   test release; missing, corrupt, legacy, or mismatched metadata fails promotion
   before an existing stable release is deleted
@@ -534,6 +539,43 @@ Replace `RUN_ID` with the run's ID. The updated workflow must first be pushed to
   Linux packages use distribution-provided libraries
 - Deletes only the exact test pre-release that was promoted
 - Comments on PR with release information
+
+#### Publishing Fedora packages with Copr
+
+| Same-repository PR | Copr project | GitHub environment |
+|---|---|---|
+| `dev` → `test` | [nyxaidios/AWS-Connect-test](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect-test/) | `copr-test` (`test` only) |
+| `test` → `main` | [nyxaidios/AWS-Connect](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect/) | `copr-stable` (`main` only) |
+
+Both use Fedora 44 and 45 on x86_64. The existing stable Rawhide chroot is not
+built by this integration. Copr rebuilds the exact source RPM that passed the
+GitHub Fedora pipeline, including `%check`, with networking disabled in the
+buildroot. It does not replace GitHub's RPMs or gate GitHub release publication.
+Open or unmerged PRs, forks, manual GitHub builds, dependency-only releases, and
+changes skipped by the release path filters do not publish to Copr. Older full
+releases without a source RPM can still be promoted but cannot seed stable Copr.
+
+To set up or renew the integration:
+
+1. Verify the projects and chroots in Copr. In GitHub **Settings > Environments**,
+   restrict `copr-test` to the `test` branch and `copr-stable` to `main`.
+   Do not allow PR merge refs or put the credential in a repository-wide secret.
+1. From a terminal where `gh api user --jq .login` returns `NyxAidios` and
+   `copr-cli whoami` returns `nyxaidios`, load the configured Copr credentials
+   into the two environment secrets without printing them:
+
+   ```bash
+   gh secret set COPR_CONFIG --repo NyxAidios/AWS-Connect --env copr-test < "$HOME/.config/copr"
+   gh secret set COPR_CONFIG --repo NyxAidios/AWS-Connect --env copr-stable < "$HOME/.config/copr"
+   ```
+
+1. Set the repository Actions variable `COPR_ENABLED` to `true` after both
+   environments and secrets are ready. Remove the variable to pause Copr jobs
+   without affecting GitHub releases. No repository webhook is needed.
+1. Merge a release-affecting PR to `test` and check **Build Fedora packages on
+   Copr** in the run and its linked Copr result. After promoting that release to
+   `main`, verify the stable Copr build separately. Follow the [Fedora installation
+   steps](../INSTALLATION.md#fedora-copr-repositories) once the build succeeds.
 
 ### 4. Weekly Dependency Build (`.github/workflows/weekly-dependency-build.yml`)
 
@@ -673,6 +715,13 @@ transitive packages shipped in the frozen builds.
    this bypass only where the sync needs to push directly; it does not push
    to `main`. Select the installed App by name in GitHub rather than putting
    its ID in the import file.
+
+### Optional Launchpad PPAs
+
+The [Launchpad guide](LAUNCHPAD.md) covers creating the test and stable PPAs,
+registering the dedicated signing key, and enabling automatic source uploads
+for Ubuntu 24.04, 26.04, and 26.10. The PPA workflow does not change the
+existing GitHub DEB release or promotion.
 
 ## Branch Protection Recommendations
 
