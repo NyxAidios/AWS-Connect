@@ -20,13 +20,13 @@ Notes:
 
 - The Linux `.desktop` file uses the icon name `aws-connect`.
 
-- RPM and DEB installs preserve the source tree's paths relative to `hicolor`,
+- Native Linux packages preserve the source tree's paths relative to `hicolor`,
   copying each source size into
   `/usr/share/icons/hicolor/<size>/apps/aws-connect.png` with mode `0644`.
   The source already contains the `apps` directories required for theme lookup;
   staging does not add another directory layer.
 
-- RPM and DEB also install the approved SVG unchanged at
+- Native Linux packages also install the approved SVG unchanged at
   `/usr/share/icons/hicolor/scalable/apps/aws-connect.svg` with mode `0644`.
 
 - Missing Linux PNGs or the approved SVG fail package staging. Source archives
@@ -49,7 +49,7 @@ done
 ### Scalable SVG
 
 [aws-connect.svg](hicolor/scalable/apps/aws-connect.svg) is the approved
-scalable Linux logo. RPM and DEB packages install it alongside all supplied PNG
+scalable Linux logo. Native Linux packages install it alongside all supplied PNG
 sizes. Only this canonical SVG is installed, not component or variant artwork.
 The source remains editable and may retain text, fonts, and editor metadata.
 

@@ -4,6 +4,7 @@ include .copr/Makefile
 include README.md
 include CONFIGURATION.md
 include aws-connect.spec
+include packaging/obs/PKGBUILD.in
 include aws_connect/project/aws-connect.spec
 include aws_connect/project/requirements.txt
 recursive-include aws_connect/project/hooks *.py
@@ -15,8 +16,10 @@ include .github/scripts/build_ppa_source.py
 include .github/scripts/sync_version.py
 include .github/scripts/inject_build_number.py
 include .github/scripts/check_dependency_versions.py
+include .github/scripts/prepare_obs_source.py
 include .github/scripts/prepare_winget.py
 include .github/scripts/promote_desktop.py
+include .github/scripts/publish_obs.py
 include .github/scripts/release_versions.py
 include .github/workflows/auto-bump-dev.yml
 include .github/workflows/build-packages.yml

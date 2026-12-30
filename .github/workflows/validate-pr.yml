@@ -54,6 +54,7 @@ jobs:
               - 'aws-connect.spec'
               - '.copr/Makefile'
               - 'debian/**'
+              - 'packaging/obs/**'
               - 'setup.py'
               - 'pyproject.toml'
               - 'MANIFEST.in'

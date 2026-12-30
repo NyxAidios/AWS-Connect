@@ -123,6 +123,10 @@ For a new GitHub repository, follow the [repository setup steps](CICD.md#setting
 | **weekly-dependency-build.yml** | Schedule or manual dispatch | Check dependencies and build Windows/macOS when a same-version stable release exists |
 | **publish-ppa.yml** | Verified merge push to `test`/`main`, or manual source preparation | Prepare [Ubuntu PPA sources](LAUNCHPAD.md); on release merges, upload each series independently |
 
+For Tumbleweed, Slowroll, and Arch Linux, [enable OBS uploads](CICD.md#enable-stable-release-uploads)
+after stable promotion. GitHub sends the tagged sources; OBS builds and
+publishes the binaries.
+
 ## Package Names
 
 ```

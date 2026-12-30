@@ -1,0 +1,38 @@
+pkgname=aws-connect
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Desktop GUI for browsing and connecting to AWS resources'
+arch=('any')
+url='https://github.com/NyxAidios/AWS-Connect'
+license=('AGPL-3.0-only')
+depends=('python>=3.12' 'python-boto3' 'python-botocore' 'python-pyqt6')
+makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+checkdepends=('python-pytest')
+optdepends=('aws-cli-v2: AWS login and connection commands'
+            'kubectl: EKS connections'
+            'openssh: SSH and SFTP over SSM')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('@SHA256@')
+
+build() {
+    cd "$srcdir/$pkgname-$pkgver"
+    python -m build --wheel --no-isolation
+}
+
+check() {
+    cd "$srcdir/$pkgname-$pkgver"
+    QT_QPA_PLATFORM=offscreen python -m pytest tests
+}
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+    python -m installer --destdir "$pkgdir" --prefix /usr dist/*.whl
+    install -Dm644 LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/LICENSE.md"
+    install -Dm644 aws_connect/project/assets/desktop/aws-connect.desktop \
+        "$pkgdir/usr/share/applications/aws-connect.desktop"
+
+    local icon icon_root=aws_connect/project/assets/icons/hicolor
+    for icon in "$icon_root"/*/apps/aws-connect.png "$icon_root"/scalable/apps/aws-connect.svg; do
+        install -Dm644 "$icon" "$pkgdir/usr/share/icons/hicolor/${icon#"$icon_root"/}"
+    done
+}
