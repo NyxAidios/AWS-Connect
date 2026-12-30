@@ -1,5 +1,5 @@
 Name:      aws-connect
-Version:   0.4.58
+Version:   0.4.59
 Release:   1%{?dist}
 Summary:   AWS Connect
 License:   AGPL-3.0-only
@@ -15,9 +15,11 @@ BuildRequires: python3-pytest
 BuildRequires: python3-boto3
 BuildRequires: python3-botocore
 %if 0%{?suse_version}
+BuildRequires: hicolor-icon-theme
 BuildRequires: python-rpm-macros
 BuildRequires: python3-installer
 BuildRequires: python3-PyQt6
+Requires:      hicolor-icon-theme
 Requires:      python3-PyQt6
 %else
 BuildRequires: python3-pip
@@ -96,5 +98,5 @@ PYTHONPATH="%{buildroot}%{python3_sitelib}" PYTHONDONTWRITEBYTECODE=1 \
 %{_datadir}/icons/hicolor/scalable/apps/aws-connect.svg
 
 %changelog
-* Wed Dec 30 2026 AWS Connect <41898282+github-actions[bot]@users.noreply.github.com> - 0.4.58-1
+* Wed Dec 30 2026 AWS Connect <41898282+github-actions[bot]@users.noreply.github.com> - 0.4.59-1
 - See https://github.com/NyxAidios/AWS-Connect/releases for release notes.

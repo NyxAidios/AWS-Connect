@@ -297,6 +297,8 @@ Never hardcode `~/.config` or `/`‑joined paths. Use the platform helpers in
   Fail on an empty/missing source tree; keep native packaging and the staging
   regressions aligned. Preserve paths relative to `hicolor`; the source
   already contains `apps` directories, so do not add another layer.
+  On openSUSE, build-require and require `hicolor-icon-theme` for directory
+  ownership; do not claim the shared directories or disable OBS checks.
 - The approved `hicolor/scalable/apps/aws-connect.svg` must also ship in
   native packages at `/usr/share/icons/hicolor/scalable/apps/aws-connect.svg`, mode `0644`.
   Fail if it is missing; install only this canonical SVG, not component/variant
