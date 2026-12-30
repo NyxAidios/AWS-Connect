@@ -107,6 +107,9 @@ responsibilities to a dedicated module instead.
 | [.github/scripts/prepare_winget.py](scripts/prepare_winget.py) | Select the stable Windows download for WinGet and skip listed or pending versions before accessing submission credentials. |
 | [.github/scripts/build-copr.sh](scripts/build-copr.sh) | Submit the exact release commit to the matching Copr channel from a protected job. |
 | [.copr/Makefile](../.copr/Makefile) | Build the SRPM from the pinned Git snapshot inside Copr. |
+| [.github/scripts/prepare_obs_source.py](scripts/prepare_obs_source.py) | Stage one release-tag archive, the shared RPM spec, and a checksummed Arch recipe for OBS. |
+| [.github/scripts/publish_obs.py](scripts/publish_obs.py) | Commit the stable bundle with `osc`, without overwriting existing releases or SCM-managed sources. |
+| [packaging/obs/PKGBUILD.in](../packaging/obs/PKGBUILD.in) | Arch native build, test, and install recipe rendered from the selected release tag. |
 
 ## Core conventions
 
@@ -288,14 +291,14 @@ Never hardcode `~/.config` or `/`‑joined paths. Use the platform helpers in
   credentials. Upload one Ubuntu series per job and run the jobs serially
   without fail-fast, so only unaccepted suites need retries. Manual runs
   prepare unsigned bundles.
-- Linux RPM/DEB installs stage every PNG from
+- Native Linux packages stage every PNG from
   `aws_connect/project/assets/icons/hicolor/<size>/apps/aws-connect.png` into
   `/usr/share/icons/hicolor/<size>/apps/aws-connect.png` with mode `0644`.
-  Fail on an empty/missing source tree; keep RPM's file list and both executable
-  staging regressions aligned. Preserve paths relative to `hicolor`; the source
+  Fail on an empty/missing source tree; keep native packaging and the staging
+  regressions aligned. Preserve paths relative to `hicolor`; the source
   already contains `apps` directories, so do not add another layer.
 - The approved `hicolor/scalable/apps/aws-connect.svg` must also ship in
-  RPM/DEB at `/usr/share/icons/hicolor/scalable/apps/aws-connect.svg`, mode `0644`.
+  native packages at `/usr/share/icons/hicolor/scalable/apps/aws-connect.svg`, mode `0644`.
   Fail if it is missing; install only this canonical SVG, not component/variant
   SVGs. It may retain editable text or editor metadata. Validate basic SVG
   structure, not tracing-style assumptions, path counts, or file size.
@@ -842,8 +845,16 @@ See [CICD.md](CICD.md). Key rules:
   packaging. Dependency-only GitHub releases do not rebuild the native packages.
   Declare the Copr environments on the jobs that read `COPR_CONFIG`; share the
   shell script rather than inheriting repository secrets in a reusable workflow.
-- Linux package support is limited to Fedora and Ubuntu. Keep the local
-  container build helper's Fedora targets aligned with Copr.
+- Keep the local container build helper's Fedora targets aligned with Copr.
+  [OBS uploads](CICD.md#publishing-opensuse-and-arch-packages-with-obs)
+  use one exact tag archive for openSUSE Tumbleweed/Slowroll and Arch x86_64.
+  The opt-in job uses `osc` after a verified merge and stable promotion,
+  requires the tag to point to that merge, and keeps its SSH key in the
+  `main`-only `obs-stable` environment. Do not use SCM Sync, overwrite a
+  published version, or submit during weekly or manual desktop promotion.
+  Retain Fedora's macro path, use openSUSE's native Python providers, and
+  render Arch's version and SHA-256 from the same tag. No PyPI dependencies
+  are downloaded in native package builds.
 - PyInstaller spec: [aws_connect/project/aws-connect.spec](../aws_connect/project/aws-connect.spec)
   (entry point is `aws_connect/entrypoint.py`, which fixes `sys.path` for frozen
   builds). Use it via `pyinstaller --clean ...`.

@@ -53,12 +53,12 @@ excluded from installed application packages. Native and frozen builds copy
 their required desktop/icon assets explicitly.
 Launchpad's Debian build installs its launcher under `/usr/bin` and Python
 modules under `/usr/lib/python3/dist-packages`, not `/usr/local`.
-Linux RPM/DEB builds install `assets/icons/hicolor/<size>/apps/aws-connect.png`
+Native Linux builds install `assets/icons/hicolor/<size>/apps/aws-connect.png`
 as `/usr/share/icons/hicolor/<size>/apps/aws-connect.png` for each supplied size,
 preserving the source tree's relative paths. They also install
 `assets/icons/hicolor/scalable/apps/aws-connect.svg` at
-`/usr/share/icons/hicolor/scalable/apps/aws-connect.svg`, with mode `0644` for
-both formats.
+`/usr/share/icons/hicolor/scalable/apps/aws-connect.svg`, with mode `0644`
+for both kinds of icon.
 
 The spec uses `assets/icons/hicolor/1024x1024/apps/aws-connect.png` for Linux and
 bundles that PNG as `aws-connect.png` at the resource root for Qt fallback on

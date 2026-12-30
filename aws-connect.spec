@@ -1,5 +1,5 @@
 Name:      aws-connect
-Version:   0.4.57
+Version:   0.4.58
 Release:   1%{?dist}
 Summary:   AWS Connect
 License:   AGPL-3.0-only
@@ -9,19 +9,26 @@ BuildArch: noarch
 
 BuildRequires: python3-devel >= 3.12
 BuildRequires: python3-setuptools
-BuildRequires: python3-pip
 BuildRequires: python3-wheel
 BuildRequires: python3-build
-BuildRequires: pyproject-rpm-macros
 BuildRequires: python3-pytest
-BuildRequires: python3-pyqt6
 BuildRequires: python3-boto3
 BuildRequires: python3-botocore
+%if 0%{?suse_version}
+BuildRequires: python-rpm-macros
+BuildRequires: python3-installer
+BuildRequires: python3-PyQt6
+Requires:      python3-PyQt6
+%else
+BuildRequires: python3-pip
+BuildRequires: pyproject-rpm-macros
+BuildRequires: python3-pyqt6
 %{?python_disable_dependency_generator}
+Requires:      python3-pyqt6
+%endif
 Requires:      python3 >= 3.12
 Requires:      python3-botocore
 Requires:      python3-boto3
-Requires:      python3-pyqt6
 
 %description
 A GUI for easily performing common tasks with AWS resources.
@@ -30,11 +37,19 @@ A GUI for easily performing common tasks with AWS resources.
 %autosetup
 
 %build
+%if 0%{?suse_version}
+python3 -m build --wheel --no-isolation
+%else
 %pyproject_wheel
+%endif
 
 %install
+%if 0%{?suse_version}
+python3 -m installer --destdir "%{buildroot}" --prefix "%{_prefix}" dist/*.whl
+%else
 %pyproject_install
 %pyproject_save_files aws_connect
+%endif
 
 install -Dm0644 aws_connect/project/assets/desktop/aws-connect.desktop \
     %{buildroot}%{_datadir}/applications/aws-connect.desktop
@@ -60,9 +75,20 @@ export QT_QPA_PLATFORM=offscreen
 export AWS_CONNECT_RPM_BUILDROOT="%{buildroot}"
 unset PYTHONPATH
 mkdir -p "%{_topdir}/test-results"
+%if 0%{?suse_version}
+PYTHONPATH="%{buildroot}%{python3_sitelib}" PYTHONDONTWRITEBYTECODE=1 \
+    python3 -P -m pytest tests --verbose --junitxml="%{_topdir}/test-results/pytest-results.xml"
+%else
 %pytest tests --verbose --junitxml="%{_topdir}/test-results/pytest-results.xml"
+%endif
 
+%if 0%{?suse_version}
+%files
+%{python3_sitelib}/aws_connect/
+%{python3_sitelib}/aws_connect-%{version}.dist-info/
+%else
 %files -f %{pyproject_files}
+%endif
 %license LICENSE.md
 %{_bindir}/aws-connect
 %{_datadir}/applications/aws-connect.desktop
@@ -70,5 +96,5 @@ mkdir -p "%{_topdir}/test-results"
 %{_datadir}/icons/hicolor/scalable/apps/aws-connect.svg
 
 %changelog
-* Wed Dec 30 2026 AWS Connect <41898282+github-actions[bot]@users.noreply.github.com> - 0.4.57-1
+* Wed Dec 30 2026 AWS Connect <41898282+github-actions[bot]@users.noreply.github.com> - 0.4.58-1
 - See https://github.com/NyxAidios/AWS-Connect/releases for release notes.

@@ -108,3 +108,48 @@ jobs:
           COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
           COPR_SOURCE_SHA: ${{ needs.promote-packages.outputs.copr_source_sha }}
         run: bash .github/scripts/build-copr.sh
+
+  publish-obs:
+    name: Publish OBS
+    needs: [release-merge, promote-packages]
+    if: >-
+      github.repository == 'NyxAidios/AWS-Connect' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      vars.OBS_ENABLED == 'true' &&
+      needs.release-merge.outputs.pr-number != ''
+    environment: obs-stable
+    concurrency: obs-stable
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install openSUSE Commander
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git osc openssh-client
+
+      - name: Checkout the verified release merge
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Stage the published stable source tag
+        run: |
+          VERSION=$(awk '/^Version:/ {print $2}' aws-connect.spec)
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" \
+            python3 .github/scripts/prepare_obs_source.py "v$VERSION" \
+              --expected-commit "$GITHUB_SHA" --output "$RUNNER_TEMP/obs-source"
+
+      - name: Commit the release sources to OBS
+        env:
+          OBS_USER: ${{ vars.OBS_USER }}
+          OBS_SSH_KEY: ${{ secrets.OBS_SSH_KEY }}
+        run: python3 .github/scripts/publish_obs.py "$RUNNER_TEMP/obs-source"
