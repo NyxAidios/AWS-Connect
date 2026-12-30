@@ -357,6 +357,13 @@ class BuildScriptTests(unittest.TestCase):
         self.assertGreater(viewbox[2], 0)
         self.assertGreater(viewbox[3], 0)
 
+    def test_opensuse_rpm_has_hicolor_directory_owners_in_build_and_install(self):
+        spec = (ROOT / "aws-connect.spec").read_text(encoding="utf-8").split("%description", 1)[0]
+        suse, fedora = spec.split("%if 0%{?suse_version}\n", 1)[1].split("%else\n", 1)
+        self.assertRegex(suse, r"(?m)^BuildRequires:\s+hicolor-icon-theme$")
+        self.assertRegex(suse, r"(?m)^Requires:\s+hicolor-icon-theme$")
+        self.assertNotIn("hicolor-icon-theme", fedora)
+
     def test_linux_icon_staging_installs_all_sizes_in_hicolor_apps(self):
         source = "aws_connect/project/assets/icons/hicolor"
         copytree(ROOT / source, self.root / source)
