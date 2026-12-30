@@ -99,7 +99,7 @@ Linux publishes to the stable Copr and Launchpad channels.
 # Build locally
 .github/scripts/build-helper.sh build-local
 
-# Build Fedora 44 and 45 (requires podman)
+# Build Fedora 44, 45, and Rawhide (requires podman)
 .github/scripts/build-helper.sh build-all
 
 # Clean artifacts

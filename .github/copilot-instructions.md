@@ -835,8 +835,9 @@ See [CICD.md](CICD.md). Key rules:
   download digest and skip listed or pending versions; never update their
   hashes on a same-version rebuild. Keep the upstream PR token in the
   main-only `winget-stable` environment and out of the preflight job.
-- Copr builds Fedora 44/45 x86_64 from the pinned release commit using
-  `.copr/Makefile`; Launchpad builds Ubuntu 24.04, 26.04, and 26.10 from signed
+- Copr builds Fedora 44/45 x86_64 in both channels and Rawhide x86_64 only
+  in test. All use the pinned release commit and `.copr/Makefile`.
+  Launchpad builds Ubuntu 24.04, 26.04, and 26.10 from signed
   source uploads. Keep the native regression gates in RPM `%check` and Debian
   packaging. Dependency-only GitHub releases do not rebuild the native packages.
   Declare the Copr environments on the jobs that read `COPR_CONFIG`; share the

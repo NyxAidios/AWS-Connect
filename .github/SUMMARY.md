@@ -192,6 +192,7 @@ Packages are built for:
 
 ### Fedora 44
 ### Fedora 45
+### Fedora Rawhide (test Copr only)
 ### Ubuntu 24.04 LTS
 ### Ubuntu 26.04 LTS and 26.10
 ### Windows 11
