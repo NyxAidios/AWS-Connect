@@ -15,6 +15,7 @@ include .github/scripts/build_ppa_source.py
 include .github/scripts/sync_version.py
 include .github/scripts/inject_build_number.py
 include .github/scripts/check_dependency_versions.py
+include .github/scripts/prepare_winget.py
 include .github/scripts/promote_desktop.py
 include .github/scripts/release_versions.py
 include .github/workflows/auto-bump-dev.yml
@@ -23,6 +24,7 @@ include .github/workflows/lint-workflows.yml
 include .github/workflows/promote-packages.yml
 include .github/workflows/publish-desktop-test.yml
 include .github/workflows/publish-ppa.yml
+include .github/workflows/publish-winget.yml
 include .github/workflows/validate-pr.yml
 include .github/workflows/verify-release-merge.yml
 include .github/workflows/weekly-dependency-build.yml
