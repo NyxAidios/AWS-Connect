@@ -324,6 +324,9 @@ The approved `scalable/apps/aws-connect.svg` from that same hicolor source
 tree is also installed unchanged at
 `/usr/share/icons/hicolor/scalable/apps/aws-connect.svg` with mode `0644`.
 Missing PNGs or the approved SVG fail staging; RPM's file list includes both.
+On openSUSE, `hicolor-icon-theme` owns all of the shared icon directories.
+Keep it as a build and runtime requirement so the OBS directory-ownership
+check passes and the installed directories retain their owner.
 Other SVGs are not installed. The SVG check permits editable text and editor
 metadata; both Linux staging regressions verify the exact PNG-plus-SVG file set,
 contents, permissions, and missing-asset failures.
@@ -773,11 +776,12 @@ its own file named `PKGBUILD`. Neither recipe downloads dependencies from PyPI.
 1. Install the OBS command-line client (`sudo dnf install osc` on Fedora).
    In OBS package settings, or with
    `osc -A https://api.opensuse.org meta pkg -e home:NyxAidios aws-connect`,
-   remove the `<scmsync>` element. Keep the package and its target repositories.
-   Remove leftover imported sources before enabling automation: the uploader
-   expects an empty package or the two recipes and one versioned archive.
+   remove the `<scmsync>` element. This stops syncing but leaves the imported
+   source revision (including `_scmsync.obsinfo` and any `.obscpio` files) in
+   place. The uploader refuses to overwrite it. Keep the OBS package and
+   finish the source migration before enabling automation.
    The [manual upload](#manual-obs-source-upload) can replace the imported
-   sources in one commit.
+   sources in one commit without removing the old revision from history.
 2. Generate a dedicated release key with an unused filename:
 
    ```bash
@@ -808,9 +812,10 @@ its own file named `PKGBUILD`. Neither recipe downloads dependencies from PyPI.
    OBS before treating the packages as installable.
 
 Manual desktop promotions and weekly dependency rebuilds do not submit to
-OBS. Rerun a failed upload from its original release run after correcting
-configuration. The uploader skips identical or older submissions and refuses
-to replace different source files for an existing version. Remove
+OBS. After correcting an upload failure, wait for the original promotion run
+to finish, then rerun only its **Publish OBS** job. The uploader skips
+identical or older submissions and refuses to replace different source files
+for an existing version. Remove
 `OBS_ENABLED` to pause uploads without changing the other release jobs.
 
 #### Manual OBS source upload

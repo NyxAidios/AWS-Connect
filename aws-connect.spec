@@ -15,9 +15,11 @@ BuildRequires: python3-pytest
 BuildRequires: python3-boto3
 BuildRequires: python3-botocore
 %if 0%{?suse_version}
+BuildRequires: hicolor-icon-theme
 BuildRequires: python-rpm-macros
 BuildRequires: python3-installer
 BuildRequires: python3-PyQt6
+Requires:      hicolor-icon-theme
 Requires:      python3-PyQt6
 %else
 BuildRequires: python3-pip
