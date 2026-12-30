@@ -6,7 +6,7 @@ ECS services and tasks, EKS workloads, and S3 buckets from one window.
 
 Start or stop eligible EC2/RDS instances, connect to instances and containers
 in your terminal, transfer and sync S3 files, and manage SSM port-forwarding
-sessions. Available for Fedora, Ubuntu, Windows 11, and macOS.
+sessions. Available for Linux, Windows 11, and macOS.
 
 [Overview](README.md) | [Configuration](CONFIGURATION.md) | [AWS Permissions](AWS_PERMISSIONS.md) | [License](LICENSE.md)
 
