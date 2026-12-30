@@ -57,7 +57,7 @@ for the complete release procedure.
  - Triggers on: Verified `dev` → `test` merge push, manual dispatch on any branch, or the weekly reusable-workflow caller
  - Builds for: **Windows 11** (single-file executable)
  - Builds for: **macOS** (app bundle)
- - Linux binary builds run on Fedora Copr and Ubuntu Launchpad, not GitHub
+ - Fedora and Ubuntu builds run on Copr and Launchpad, not GitHub
  - Artifacts stored for 90 days for promotion
  - Comments on PR with build status
  - Manual builds default to Windows + macOS, with single-platform choices and an optional source ref
@@ -68,6 +68,7 @@ for the complete release procedure.
  - Triggers on: Verified `test` → `main` merge push, including bundled-Help-only changes, or manual dispatch on `main`
  - Creates one GitHub Release per app version
  - Promotes the available tested Windows and macOS packages without replacing published assets
+ - Optionally [submits stable sources to OBS](CICD.md#publishing-opensuse-and-arch-packages-with-obs) after a verified release merge
  - Comments on PR with release link
 
 #### **publish-winget.yml** - WinGet updates
@@ -192,8 +193,10 @@ Packages are built for:
 
 ### Fedora 44
 ### Fedora 45
+### Fedora Rawhide (test Copr only)
 ### Ubuntu 24.04 LTS
 ### Ubuntu 26.04 LTS and 26.10
+### openSUSE Tumbleweed, Slowroll, and Arch Linux ([OBS builds](CICD.md#publishing-opensuse-and-arch-packages-with-obs))
 ### Windows 11
 ### macOS
 
@@ -201,7 +204,7 @@ Packages are built for:
 
 1. **Single Source of Truth**: Version only needs updating in `__version__.py`
 2. **No Desktop Rebuild on Release**: Promotes the exact tested Windows and macOS artifacts
-3. **Desktop Focus**: Targets Fedora, Ubuntu, Windows, and macOS desktop distributions
+3. **Desktop Focus**: Native Linux packages and frozen Windows/macOS downloads
 4. **Automated**: No manual intervention needed for builds/releases
 5. **Traceable**: Every release tied to a PR, every RPM to a git commit
 6. **Developer Friendly**: Local build tools match CI/CD process

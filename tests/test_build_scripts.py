@@ -816,7 +816,6 @@ class BuildScriptTests(unittest.TestCase):
         build = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
         promotion = (ROOT / ".github/workflows/promote-packages.yml").read_text(encoding="utf-8")
         script = (ROOT / ".github/scripts/build-copr.sh").read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r"--chroot (\S+)", script), ["fedora-44-x86_64", "fedora-45-x86_64"])
         self.assertIn("buildscm \\\n", script)
         self.assertIn('--commit "$source_sha" --spec aws-connect.spec --method make_srpm', script)
         self.assertIn("COPR_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}", build)
@@ -825,9 +824,152 @@ class BuildScriptTests(unittest.TestCase):
         self.assertTrue((ROOT / ".copr/Makefile").is_file())
         self.assertIn("include .copr/Makefile", (ROOT / "MANIFEST.in").read_text(encoding="utf-8"))
 
+    def test_obs_stages_both_recipes_from_one_tagged_archive(self):
+        obs = load_script("prepare_obs_source")
+        spec = (ROOT / "aws-connect.spec").read_bytes()
+        template = (ROOT / "packaging/obs/PKGBUILD.in").read_bytes()
+        version = re.search(rb"^Version:[ \t]+(\S+)", spec, re.MULTILINE)[1].decode("ascii")
+        tag, commit = f"v{version}", "a" * 40
+        archive = b"tagged archive bytes"
+        output = self.root / "obs"
+        with patch.object(
+            obs,
+            "git",
+            side_effect=(
+                commit.encode("ascii"),
+                spec,
+                f'__version__ = "{version}"\n'.encode("ascii"),
+                template,
+                archive,
+            ),
+        ) as git:
+            obs.prepare_source(tag, output)
+        git.assert_any_call("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
+        git.assert_called_with("archive", "--format=tar.gz", f"--prefix=aws-connect-{version}/", commit)
+        self.assertEqual((output / "aws-connect.spec").read_bytes(), spec)
+        self.assertEqual((output / f"aws-connect-{version}.tar.gz").read_bytes(), archive)
+        pkgbuild = (output / "PKGBUILD").read_text(encoding="utf-8")
+        self.assertIn(f"pkgver={version}\n", pkgbuild)
+        self.assertIn(f"sha256sums=('{hashlib.sha256(archive).hexdigest()}')", pkgbuild)
+
+    def test_obs_refuses_to_stage_a_mismatched_release(self):
+        obs = load_script("prepare_obs_source")
+        output = self.root / "obs"
+        with (
+            patch.object(obs, "git", side_effect=(b"a" * 40, b"Version: 1.2.3\n", b'__version__ = "1.2.4"\n')),
+            self.assertRaisesRegex(ValueError, "does not match the app and RPM versions"),
+        ):
+            obs.prepare_source("v1.2.3", output)
+        self.assertFalse(output.exists())
+
+    def test_obs_stages_only_the_verified_merge_commit(self):
+        obs = load_script("prepare_obs_source")
+        output = self.root / "obs"
+        with (
+            patch.object(obs, "git", return_value=b"a" * 40) as git,
+            self.assertRaisesRegex(ValueError, "does not point to the verified release commit"),
+        ):
+            obs.prepare_source("v1.2.3", output, expected_commit="b" * 40)
+        git.assert_called_once_with("rev-parse", "--verify", "refs/tags/v1.2.3^{commit}")
+        self.assertFalse(output.exists())
+
+    def test_obs_publishes_only_new_stable_sources(self):
+        obs = load_script("publish_obs")
+        bundle = self.root / "bundle"
+        bundle.mkdir()
+        incoming = {"PKGBUILD": b"arch recipe", "aws-connect.spec": b"rpm recipe", "aws-connect-1.10.0.tar.gz": b"src"}
+        for name, contents in incoming.items():
+            (bundle / name).write_bytes(contents)
+
+        for initial_version, same_bytes, expected in (
+            ("1.9.0", False, "Submitted"),
+            ("1.10.0", True, "already in OBS"),
+            ("1.10.0", False, "Refusing to replace"),
+            ("1.11.0", False, "newer release"),
+        ):
+            previous_archive = f"aws-connect-{initial_version}.tar.gz"
+
+            def execute(command, *, cwd=None, **options):
+                if command[0] == "ssh-keygen":
+                    options["stdout"].write(b"fixture public key\n")
+                    return Mock()
+                verb, *arguments = command[6:]
+                if verb == "api":
+                    return Mock(stdout='<package name="aws-connect"/>')
+                if verb == "checkout":
+                    checkout = Path(arguments[arguments.index("--output-dir") + 1])
+                    (checkout / ".osc").mkdir(parents=True)
+                    for name, contents in (
+                        incoming if same_bytes else {**{name: b"old" for name in obs.RECIPES}, previous_archive: b"old"}
+                    ).items():
+                        (checkout / name).write_bytes(contents)
+                elif verb == "rm":
+                    self.assertEqual(arguments, [previous_archive])
+                    (cwd / previous_archive).unlink()
+                elif verb == "commit":
+                    self.assertEqual(
+                        {path.name: path.read_bytes() for path in cwd.iterdir() if path.is_file()}, incoming
+                    )
+                return Mock()
+
+            with self.subTest(initial_version=initial_version, expected=expected):
+                with patch.object(obs.subprocess, "run", side_effect=execute) as command:
+                    if expected == "Refusing to replace":
+                        with self.assertRaisesRegex(ValueError, expected):
+                            obs.publish(bundle, "obs-fixture", "fixture credential")
+                    else:
+                        self.assertIn(expected, obs.publish(bundle, "obs-fixture", "fixture credential"))
+                operations = [call.args[0][6] for call in command.call_args_list if call.args[0][0] == "osc"]
+                expected_upload = ["rm", "add", "commit"] if expected == "Submitted" else []
+                self.assertEqual(operations, ["api", "checkout", *expected_upload])
+
+    def test_obs_does_not_replace_a_package_still_managed_by_scm_sync(self):
+        obs = load_script("publish_obs")
+        bundle = self.root / "bundle"
+        bundle.mkdir()
+        for name in (*obs.RECIPES, "aws-connect-1.2.3.tar.gz"):
+            (bundle / name).write_bytes(b"fixture")
+        metadata = '<package name="aws-connect"><scmsync>https://example.invalid/repo</scmsync></package>'
+        with (
+            patch.object(obs.subprocess, "run", side_effect=[Mock(), Mock(stdout=metadata)]) as command,
+            self.assertRaisesRegex(ValueError, "Disconnect SCM Sync"),
+        ):
+            obs.publish(bundle, "obs-fixture", "fixture credential")
+        self.assertEqual(command.call_count, 2)
+
+    def test_obs_upload_requires_the_protected_stable_promotion(self):
+        workflow = (ROOT / ".github/workflows/promote-packages.yml").read_text(encoding="utf-8")
+        _, publish = workflow.split("\n  publish-obs:\n", 1)
+        gate, credentials = publish.split("- name: Commit the release sources to OBS", 1)
+        self.assertIn("needs: [release-merge, promote-packages]", gate)
+        for requirement in (
+            "github.event_name == 'push'",
+            "github.ref == 'refs/heads/main'",
+            "vars.OBS_ENABLED == 'true'",
+            "needs.release-merge.outputs.pr-number != ''",
+            "environment: obs-stable",
+            '--expected-commit "$GITHUB_SHA"',
+        ):
+            self.assertIn(requirement, gate)
+        self.assertNotIn("secrets.", gate)
+        self.assertIn("OBS_SSH_KEY: ${{ secrets.OBS_SSH_KEY }}", credentials)
+
+    def test_copr_targets_rawhide_only_in_test_project(self):
+        script = (ROOT / ".github/scripts/build-copr.sh").read_text(encoding="utf-8")
+        routing = script.split("\ncase ", 1)[1].split("\nsource_sha=", 1)[0]
+        routes = dict(re.findall(r"(?ms)^\s+(test|main)\)(.*?)\s*;;", "case " + routing))
+        self.assertEqual(routes.keys(), {"test", "main"})
+        for branch, project in (("test", "AWS-Connect-test"), ("main", "AWS-Connect")):
+            with self.subTest(branch=branch):
+                self.assertIn(f"project=nyxaidios/{project}", routes[branch])
+                self.assertEqual("fedora-rawhide-x86_64" in routes[branch], branch == "test")
+        self.assertIn("--chroot fedora-44-x86_64", script)
+        self.assertIn("--chroot fedora-45-x86_64", script)
+        self.assertEqual(script.count("fedora-rawhide-x86_64"), 1)
+
     def test_local_build_helper_matches_supported_fedora_targets(self):
         helper = (ROOT / ".github/scripts/build-helper.sh").read_text(encoding="utf-8")
-        self.assertIn("for FEDORA_VERSION in 44 45; do", helper)
+        self.assertIn("for FEDORA_VERSION in 44 45 rawhide; do", helper)
         self.assertIn("docker.io/library/fedora:${FEDORA_VERSION}", helper)
         self.assertIn("/workspace/rpmbuild/fedora${FEDORA_VERSION}", helper)
         self.assertIn("rpmbuild -ba aws-connect.spec", helper)

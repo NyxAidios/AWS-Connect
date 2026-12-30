@@ -165,8 +165,9 @@ branches.
 
 ## RPM Package Naming
 
-Copr builds packages for Fedora 44 and 45 on x86_64. GitHub does not build
-or distribute RPMs.
+Copr builds packages for Fedora 44 and 45 on x86_64 in both channels, and
+Fedora Rawhide on x86_64 in the test channel only. GitHub does not build or
+distribute RPMs.
 
 Package naming convention:
 ```
@@ -254,7 +255,7 @@ aws-connect-0.2.18-1-macos.app.zip
 - PR validation installs `libegl1`, `libgl1`, `libxkbcommon0`, `libglib2.0-0t64`,
   `libdbus-1-3`, and `libfontconfig1` before importing pip-installed PyQt6.
   `QT_QPA_PLATFORM=offscreen` does not remove these shared-library requirements.
-- Fedora 44/45 RPM builds install explicit test BuildRequires and execute
+- Fedora RPM builds (including test-channel Rawhide) install explicit test BuildRequires and execute
   `%check` using `%pytest`. Tests import the installed buildroot package, not
   the checkout. JUnit output goes to `~/rpmbuild/test-results/pytest-results.xml`
   so it survives successful RPM build-directory cleanup.
@@ -335,10 +336,10 @@ Windows/macOS and distribution-specific dependencies. The PR matrix exercises
 the Python 3.12 minimum and Python 3.15; distro jobs exercise their native SDK
 and Qt versions rather than replacing them with the latest PyPI libraries.
 
-Linux package targets are Fedora and Ubuntu only. The local
-`build-helper.sh build-all` builds Fedora 44 and 45 using the same native
-Python/Qt/AWS dependencies and RPM test gate as CI. Artifacts are stored under
-`rpmbuild/fedora44` and `rpmbuild/fedora45`.
+For openSUSE and Arch Linux, see [Publishing with OBS](#publishing-opensuse-and-arch-packages-with-obs).
+The local `build-helper.sh build-all` builds Fedora 44, 45, and Rawhide using the same
+native Python/Qt/AWS dependencies and RPM test gate as CI. Artifacts are
+stored under `rpmbuild/fedora44`, `rpmbuild/fedora45`, and `rpmbuild/fedorarawhide`.
 
 ### Prerequisites
 
@@ -520,6 +521,8 @@ dispatch on `main`.
 - Carries captured manifests forward unchanged as
   `dep-versions-windows.N.json` and `dep-versions-macos.N.json` and renders their
   **Component Versions** table in the notes. Linux uses system libraries.
+- After a verified merge and stable promotion, submits the tagged sources
+  to [OBS](#publishing-opensuse-and-arch-packages-with-obs) when enabled.
 - Deletes only the test pre-releases that were promoted
 - Comments on PR with release information
 
@@ -564,8 +567,9 @@ still validates and merges it before the update is available to users.
 | `dev` → `test` | [nyxaidios/AWS-Connect-test](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect-test/) | `copr-test` (`test` only) |
 | `test` → `main` | [nyxaidios/AWS-Connect](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect/) | `copr-stable` (`main` only) |
 
-Both use Fedora 44 and 45 on x86_64. The existing stable Rawhide chroot is not
-built by this integration. GitHub submits an exact Git commit via `buildscm`.
+Both use Fedora 44 and 45 on x86_64. Enable `fedora-rawhide-x86_64` in the
+test project only; stable submissions do not target Rawhide. GitHub submits
+an exact Git commit via `buildscm`.
 Copr builds the SRPM from [its source recipe](../.copr/Makefile) and runs the
 native `%check` suite with networking disabled in the binary buildroot. Copr
 does not gate GitHub release publication.
@@ -745,6 +749,107 @@ a failed transfer does not cancel the others. Check each job and its exact
 source and binary versions in Launchpad. Rerun only failed uploads whose
 source versions were not accepted. The PPA workflow is independent of the
 Windows and macOS GitHub release.
+
+### Publishing openSUSE and Arch packages with OBS
+
+[OBS](https://build.opensuse.org/package/show/home:NyxAidios/aws-connect)
+can use one source archive for openSUSE Tumbleweed, Slowroll, and Arch Linux.
+Use these x86_64 repository paths in `home:NyxAidios`:
+
+| Target | Base project | Base repository |
+|---|---|---|
+| openSUSE Tumbleweed | `openSUSE:Factory` | `snapshot` |
+| openSUSE Slowroll | `openSUSE:Slowroll` | `standard` |
+| Arch Linux | `Arch:Extra` | `standard` |
+
+`Arch:Extra` already includes `Arch:Core`; do not use the retired Community
+mirror. Do not enable i586 for this package: the required Python packages
+are not available across all i586 targets. The shared RPM spec selects
+openSUSE's `python-rpm-macros` and `python3-PyQt6` on SUSE only. Arch needs
+its own file named `PKGBUILD`. Neither recipe downloads dependencies from PyPI.
+
+#### Enable stable release uploads
+
+1. Install the OBS command-line client (`sudo dnf install osc` on Fedora).
+   In OBS package settings, or with
+   `osc -A https://api.opensuse.org meta pkg -e home:NyxAidios aws-connect`,
+   remove the `<scmsync>` element. Keep the package and its target repositories.
+   Remove leftover imported sources before enabling automation: the uploader
+   expects an empty package or the two recipes and one versioned archive.
+   The [manual upload](#manual-obs-source-upload) can replace the imported
+   sources in one commit.
+2. Generate a dedicated release key with an unused filename:
+
+   ```bash
+   ssh-keygen -t ed25519 -N '' -f "$HOME/.ssh/aws-connect-obs"
+   ```
+
+   Register **only** `aws-connect-obs.pub` with the openSUSE account that
+   can maintain `home:NyxAidios/aws-connect`. Prefer a dedicated account
+   with maintainer access limited to this package. The key must be
+   noninteractive for `osc` in CI; do not reuse a personal SSH key or
+   paste the private key into Git, chat, or logs.
+3. In [GitHub Settings > Environments](https://github.com/NyxAidios/AWS-Connect/settings/environments),
+   create `obs-stable` and allow only the `main` branch. Set the environment
+   variable `OBS_USER` to the OBS username and the environment secret
+   `OBS_SSH_KEY` to the private key. While authenticated as `NyxAidios` in
+   `gh`, the secret can be uploaded directly from its file:
+
+   ```bash
+   gh secret set OBS_SSH_KEY --repo NyxAidios/AWS-Connect --env obs-stable \
+     < "$HOME/.ssh/aws-connect-obs"
+   ```
+
+4. Once OBS and the environment are ready, set the repository Actions
+   variable `OBS_ENABLED` to `true`. A verified `test` → `main` merge runs
+   **Publish OBS** after stable promotion. It uses `osc` to commit the three
+   source files from the exact published `vX.Y.Z` tag; OBS builds and publishes
+   the binaries. The job summary links the package. Check each repository in
+   OBS before treating the packages as installable.
+
+Manual desktop promotions and weekly dependency rebuilds do not submit to
+OBS. Rerun a failed upload from its original release run after correcting
+configuration. The uploader skips identical or older submissions and refuses
+to replace different source files for an existing version. Remove
+`OBS_ENABLED` to pause uploads without changing the other release jobs.
+
+#### Manual OBS source upload
+
+1. From the GitHub checkout, fetch tags and choose a stable `vX.Y.Z` tag that
+   contains this packaging support. Run:
+
+   ```bash
+   git fetch origin --tags
+   tag=vX.Y.Z   # Replace with the published release tag.
+   stage=$(mktemp -d)
+   python3 .github/scripts/prepare_obs_source.py "$tag" --output "$stage/sources"
+   ```
+
+   The helper reads the recipes from the tag, not the working tree. It stages
+   `aws-connect.spec`, the generated `PKGBUILD`, and one
+   `aws-connect-X.Y.Z.tar.gz`. The Arch recipe checks the archive's SHA-256.
+2. Check out the ordinary OBS package using `osc` and authenticate directly with OBS.
+   Copy the three staged files into that OBS working copy:
+
+   ```bash
+   cd "$stage"
+   osc -A https://api.opensuse.org checkout home:NyxAidios aws-connect
+   cd home:NyxAidios/aws-connect
+   cp -- "$stage/sources/PKGBUILD" "$stage/sources/aws-connect.spec" \
+     "$stage/sources/aws-connect-${tag#v}.tar.gz" .
+   osc addremove
+   osc status
+   ```
+
+   If replacing a prior upload, remove the previous source archive by exact
+   name with `osc rm`. When switching from SCM Sync, remove the old imported
+   sources too, so the new revision contains only the three staged files.
+   Review the staged files, then use
+   `osc commit -m "Update AWS Connect to ${tag#v}"`.
+3. Check each repository with `osc results` or in OBS. The openSUSE RPM runs
+   the suite against the installed buildroot; Arch runs it in `check()`.
+   Wait for both a successful build and repository publication before giving
+   users installation instructions.
 
 ## Branch Protection Recommendations
 
