@@ -1,0 +1,100 @@
+name: Publish WinGet Manifest
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-winget
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      installer_url: ${{ steps.release.outputs.installer_url }}
+      installer_sha256: ${{ steps.release.outputs.installer_sha256 }}
+      release_url: ${{ steps.release.outputs.release_url }}
+    steps:
+      - name: Require this repository's main branch
+        run: |
+          if [[ "$GITHUB_REPOSITORY" != 'NyxAidios/AWS-Connect' || "$GITHUB_REF" != 'refs/heads/main' ]]; then
+            echo "::error::Select the main branch in NyxAidios/AWS-Connect to publish a WinGet update."
+            exit 1
+          fi
+
+      - name: Checkout the selected main revision
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check release and existing WinGet submissions
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(python3 -c 'import runpy; print(runpy.run_path("aws_connect/__version__.py")["__version__"])')
+          python3 .github/scripts/prepare_winget.py --version "$VERSION"
+
+  submit:
+    needs: prepare
+    if: needs.prepare.outputs.installer_url != ''
+    environment: winget-stable
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify the public Windows installer and WinGetCreate
+        shell: pwsh
+        env:
+          INSTALLER_URL: ${{ needs.prepare.outputs.installer_url }}
+          INSTALLER_SHA256: ${{ needs.prepare.outputs.installer_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $installer = Join-Path $env:RUNNER_TEMP 'aws-connect.exe'
+          Invoke-WebRequest -Uri $env:INSTALLER_URL -OutFile $installer
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $env:INSTALLER_SHA256) {
+            throw 'The downloaded Windows executable does not match the stable release checksum.'
+          }
+
+          $tool = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
+          $toolUrl = 'https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe'
+          Invoke-WebRequest -Uri $toolUrl -OutFile $tool
+          if ((Get-FileHash -LiteralPath $tool -Algorithm SHA256).Hash -ne '63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413') {
+            throw 'The downloaded WinGetCreate executable does not match the pinned checksum.'
+          }
+
+      - name: Open the WinGet manifest PR
+        shell: pwsh
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
+          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+          INSTALLER_URL: ${{ needs.prepare.outputs.installer_url }}
+          RELEASE_URL: ${{ needs.prepare.outputs.release_url }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:WINGET_CREATE_GITHUB_TOKEN)) {
+            throw 'Set WINGET_CREATE_GITHUB_TOKEN in the winget-stable GitHub environment.'
+          }
+          $env:GH_TOKEN = $env:WINGET_CREATE_GITHUB_TOKEN
+          $login = & gh api user --jq '.login'
+          if ($LASTEXITCODE -ne 0 -or $login -cne 'NyxAidios') {
+            throw 'The WinGet submission token must authenticate as NyxAidios.'
+          }
+          Remove-Item Env:GH_TOKEN
+
+          $tool = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
+          $output = & $tool update NyxAidios.AWSConnect --version $env:PACKAGE_VERSION `
+            --urls $env:INSTALLER_URL --release-notes-url $env:RELEASE_URL --submit
+          $exitCode = $LASTEXITCODE
+          $output | Write-Host
+          if ($exitCode -ne 0) { throw "WinGetCreate submission failed ($exitCode)." }
+          $pr = [regex]::Match(($output -join "`n"), 'https://github\.com/microsoft/winget-pkgs/pull/[1-9][0-9]*')
+          if (-not $pr.Success) {
+            throw 'WinGetCreate did not report a pull request URL. Check upstream before rerunning.'
+          }
+          "Submitted [NyxAidios.AWSConnect $env:PACKAGE_VERSION]($($pr.Value)). Microsoft validation and review are pending." |
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
