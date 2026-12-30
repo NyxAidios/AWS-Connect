@@ -66,10 +66,13 @@ for the complete release procedure.
 
 #### **promote-packages.yml** - Release promotion
  - Triggers on: Verified `test` → `main` merge push, including bundled-Help-only changes, or manual dispatch on `main`
- - Requires all expected package downloads before replacing a stable release
- - Creates GitHub Release with version tag
- - Attaches the Windows executable and macOS app archive to the GitHub release
+ - Creates one GitHub Release per app version
+ - Promotes the available tested Windows and macOS packages without replacing published assets
  - Comments on PR with release link
+
+#### **publish-winget.yml** - WinGet updates
+ - Manual dispatch on `main` after the stable Windows download is available
+ - Verifies the download and [submits a WinGet update PR](CICD.md#submitting-winget-updates) only for a version not already listed or awaiting review
 
 #### **Copr jobs** in the package build and promotion workflows
 - Optionally builds the pinned source in the [test or stable Copr channel](CICD.md#publishing-fedora-packages-with-copr)

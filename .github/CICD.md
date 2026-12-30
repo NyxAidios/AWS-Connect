@@ -523,6 +523,40 @@ dispatch on `main`.
 - Deletes only the test pre-releases that were promoted
 - Comments on PR with release information
 
+#### Submitting WinGet updates
+
+After the first `NyxAidios.AWSConnect` manifest is merged into
+[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), use
+[Publish WinGet Manifest](workflows/publish-winget.yml) for future versions.
+It is separate from GitHub release promotion and never runs automatically.
+
+One-time setup:
+
+1. As `NyxAidios`, create an expiring
+   [classic GitHub personal access token](https://github.com/microsoft/winget-create/blob/main/doc/token.md)
+   with `public_repo` scope. The repository's `GITHUB_TOKEN` and fine-grained
+   tokens cannot submit these cross-repository PRs via WinGetCreate.
+2. In this repository's **Settings > Environments**, create `winget-stable`.
+   Restrict deployments to the `main` branch and add the token as the
+   **environment secret** `WINGET_CREATE_GITHUB_TOKEN`.
+
+Once the workflow is on `dev` (the default branch) and `main`, and the Windows
+package has been promoted, open **Actions > Publish WinGet Manifest > Run
+workflow** and select `main`, or run:
+
+```bash
+gh workflow run publish-winget.yml --ref main
+```
+
+The workflow uses the app version on `main`, picks the highest Windows build
+number on that exact stable release, and verifies its public download against
+GitHub's recorded SHA-256. If the Windows package is not yet attached, run it
+again after Windows promotion. If the version is already listed or has an open
+WinGet PR, the workflow reports a skip without using the submission token.
+macOS additions and same-version rebuilds do not replace an existing WinGet
+installer. A successful submission links the PR in the run summary; Microsoft
+still validates and merges it before the update is available to users.
+
 #### Publishing Fedora packages with Copr
 
 | Same-repository PR | Copr project | GitHub environment |

@@ -14,6 +14,7 @@ import tomllib
 import unittest
 import xml.etree.ElementTree as ET
 from fnmatch import fnmatchcase
+from io import StringIO
 from pathlib import Path
 from shutil import copyfile, copytree
 from types import ModuleType
@@ -31,6 +32,120 @@ def load_script(name):
     with patch.object(sys, "path", [str(ROOT / ".github/scripts"), *sys.path]):
         spec.loader.exec_module(module)
     return module
+
+
+class WinGetPromotionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.output = root / "output"
+        self.summary = root / "summary"
+        self.winget = load_script("prepare_winget")
+        self.release = {
+            "tag_name": "v0.4.55",
+            "draft": False,
+            "prerelease": False,
+            "published_at": "2026-12-30T09:00:00Z",
+            "assets": [self.asset(2), self.asset(10)],
+        }
+
+    def asset(self, build):
+        name = f"aws-connect-0.4.55-{build}-windows11.exe"
+        return {
+            "name": name,
+            "size": 42,
+            "digest": f"sha256:{build:064x}",
+            "browser_download_url": f"https://github.com/NyxAidios/AWS-Connect/releases/download/v0.4.55/{name}",
+        }
+
+    def search_result(self, *titles):
+        return {
+            "incomplete_results": False,
+            "total_count": len(titles),
+            "items": [{"title": title, "number": index} for index, title in enumerate(titles, 1)],
+        }
+
+    def run_prepare(self, *responses):
+        with (
+            patch.dict(
+                self.winget.os.environ, {"GITHUB_OUTPUT": str(self.output), "GITHUB_STEP_SUMMARY": str(self.summary)}
+            ),
+            patch.object(sys, "argv", ["prepare_winget.py", "--version", "0.4.55"]),
+            patch.object(self.winget, "github_api", side_effect=responses),
+            patch("sys.stderr", new_callable=StringIO) as stderr,
+        ):
+            return self.winget.main(), stderr.getvalue()
+
+    def test_selects_highest_stable_windows_build_and_pins_its_sha256(self):
+        self.release["assets"].append({"name": "aws-connect-0.4.55-11-macos.app.zip"})
+        other_versions = self.search_result(
+            "New version: NyxAidios.AWSConnect version 0.4.55.1",
+            "Update: NyxAidios.AWSConnect to 0.4.54",
+        )
+        self.assertEqual(self.run_prepare(self.release, other_versions, [{"type": "dir", "name": "0.4.54"}]), (0, ""))
+        outputs = dict(line.split("=", 1) for line in self.output.read_text(encoding="utf-8").splitlines())
+        self.assertEqual(
+            outputs,
+            {
+                "version": "0.4.55",
+                "installer_url": self.asset(10)["browser_download_url"],
+                "installer_sha256": "0" * 63 + "A",
+                "release_url": "https://github.com/NyxAidios/AWS-Connect/releases/tag/v0.4.55",
+            },
+        )
+
+    def test_skips_existing_versions_without_enabling_the_submission_job(self):
+        cases = (
+            (
+                "already has an open WinGet submission: https://github.com/microsoft/winget-pkgs/pull/1",
+                (self.search_result("New version: NyxAidios.AWSConnect version 0.4.55"),),
+            ),
+            ("already in the WinGet catalog source", (self.search_result(), [{"type": "dir", "name": "0.4.55"}])),
+        )
+        for expected, responses in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(self.run_prepare(self.release, *responses), (0, ""))
+                self.assertFalse(self.output.exists())
+                self.assertIn(expected, self.summary.read_text(encoding="utf-8"))
+
+    def test_skips_a_stable_release_that_does_not_have_a_windows_build(self):
+        release = {**self.release, "assets": [{"name": "aws-connect-0.4.55-1-macos.app.zip"}]}
+        self.assertEqual(self.run_prepare(release), (0, ""))
+        self.assertFalse(self.output.exists())
+        self.assertIn("Re-run after Windows promotion", self.summary.read_text(encoding="utf-8"))
+
+    def test_rejects_prereleases_unverified_downloads_and_incomplete_searches(self):
+        bad_digest = {**self.asset(10), "digest": None}
+        bad_url = {**self.asset(10), "browser_download_url": "https://example.invalid/aws-connect.exe"}
+        cases = (
+            ("not a published stable release", ({**self.release, "prerelease": True},)),
+            ("no verified public URL, size, or SHA-256", ({**self.release, "assets": [self.asset(2), bad_digest]},)),
+            ("no verified public URL, size, or SHA-256", ({**self.release, "assets": [bad_url]},)),
+            ("complete search", (self.release, {**self.search_result(), "incomplete_results": True})),
+            (
+                "initial submission must be merged",
+                (self.release, self.search_result(), subprocess.CalledProcessError(1, ["gh", "api"])),
+            ),
+        )
+        for expected, responses in cases:
+            with self.subTest(expected=expected):
+                code, error = self.run_prepare(*responses)
+                self.assertEqual(code, 1)
+                self.assertIn(expected, error)
+                self.assertFalse(self.output.exists())
+
+    def test_workflow_only_submits_on_manual_main_dispatch_after_preflight(self):
+        workflow = (ROOT / ".github/workflows/publish-winget.yml").read_text(encoding="utf-8")
+        triggers = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0].strip()
+        self.assertEqual(triggers, "workflow_dispatch:")
+        prepare, submit = workflow.split("\n  submit:\n", 1)
+        self.assertIn("\"$GITHUB_REF\" != 'refs/heads/main'", prepare)
+        self.assertIn("if: needs.prepare.outputs.installer_url != ''", submit)
+        self.assertNotIn("secrets.", prepare)
+        self.assertIn("environment: winget-stable", submit)
+        self.assertIn("WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}", submit)
+        self.assertLess(submit.index("Get-FileHash"), submit.index("--submit"))
 
 
 class BuildScriptTests(unittest.TestCase):
