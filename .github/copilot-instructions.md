@@ -104,6 +104,7 @@ responsibilities to a dedicated module instead.
 | [aws_connect/project/hooks/hook-PyQt6.QtGui.py](../aws_connect/project/hooks/hook-PyQt6.QtGui.py) | Freeze-time Qt platform/image plugin selection before native dependency discovery. |
 | [.github/scripts/release_versions.py](scripts/release_versions.py) | Capture installed frozen-build components, validate per-platform release manifests, and render shared release tables. |
 | [.github/scripts/check_dependency_versions.py](scripts/check_dependency_versions.py) | Restore a named published-release baseline and compare available dependencies without changing recorded build versions. |
+| [.github/scripts/prepare_winget.py](scripts/prepare_winget.py) | Select the stable Windows download for WinGet and skip listed or pending versions before accessing submission credentials. |
 | [.github/scripts/build-copr.sh](scripts/build-copr.sh) | Submit the exact release commit to the matching Copr channel from a protected job. |
 | [.copr/Makefile](../.copr/Makefile) | Build the SRPM from the pinned Git snapshot inside Copr. |
 
@@ -827,6 +828,11 @@ See [CICD.md](CICD.md). Key rules:
   other build. Require the exact nonempty binary and matching manifest before
   promotion. Use one stable `vX.Y.Z` release with append-only downloads; never
   replace or delete an installer referenced by a package manager.
+- [WinGet updates](workflows/publish-winget.yml) are manual on `main` and use the
+  highest Windows build from its exact stable version. Verify the public
+  download digest and skip listed or pending versions; never update their
+  hashes on a same-version rebuild. Keep the upstream PR token in the
+  main-only `winget-stable` environment and out of the preflight job.
 - Copr builds Fedora 44/45 x86_64 from the pinned release commit using
   `.copr/Makefile`; Launchpad builds Ubuntu 24.04, 26.04, and 26.10 from signed
   source uploads. Keep the native regression gates in RPM `%check` and Debian
