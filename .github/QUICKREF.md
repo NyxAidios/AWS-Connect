@@ -121,7 +121,7 @@ For a new GitHub repository, follow the [repository setup steps](CICD.md#setting
 | **Copr jobs** in the package build and promotion workflows | Verified release merge push to `test` or `main` | Build the pinned source in the matching [Copr channel](CICD.md#publishing-fedora-packages-with-copr) |
 | **sync-branches.yml** | Merge `dev` to `test` or `test` to `main` | Merge release branch changes back downstream |
 | **weekly-dependency-build.yml** | Schedule or manual dispatch | Check dependencies and build Windows/macOS when a same-version stable release exists |
-| **publish-ppa.yml** | Verified merge push to `test`/`main`, or manual source preparation | Prepare and optionally submit [Ubuntu PPA source packages](LAUNCHPAD.md) |
+| **publish-ppa.yml** | Verified merge push to `test`/`main`, or manual source preparation | Prepare [Ubuntu PPA sources](LAUNCHPAD.md); on release merges, upload each series independently |
 
 ## Package Names
 

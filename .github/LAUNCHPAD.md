@@ -99,20 +99,28 @@ can upload to; the key itself is not restricted to one archive.
 1. After the version bump, merge a release-affecting PR from `dev` to `test`.
    Check **Publish Ubuntu PPAs** on GitHub and
    [AWS Connect Test](https://launchpad.net/~nyxaidios/+archive/ubuntu/aws-connect-test)
-   under **View package details**. An Actions success means that the uploads
-   were sent, not that Launchpad accepted or built them. Wait for successful
-   publications for `noble`, `resolute`, and `stonking`, then test installation.
+   under **View package details**. Check the exact source version and binary
+   publication for each series. A successful upload job means the files were
+   sent, not that Launchpad accepted or built them. The workflow can fail for
+   one series while another already has a package in the PPA. Wait for
+   successful publications for `noble`, `resolute`, and `stonking`, then test
+   installation.
 1. Merge `test` to `main` when the test packages are ready. Verify the three
    publications in [AWS Connect](https://launchpad.net/~nyxaidios/+archive/ubuntu/aws-connect).
    On Ubuntu, follow the [PPA installation steps](https://github.com/NyxAidios/AWS-Connect/wiki/Installation#ubuntu-ppa-repositories).
 
-If an upload is rejected, check Launchpad's email and package logs. After a
-settings or credential fix, rerun **all jobs**, not just the upload job:
-already accepted versions cannot be uploaded again, and the new attempt
-creates a new version. A rerun still uses the original commit and workflow.
-To pick up a workflow fix, use a fresh manual source preview from the corrected
-branch or a new release PR merge for automatic uploads. Remove `PPA_ENABLED`
-to pause automatic uploads.
+If an upload fails, check whether Launchpad recorded that exact source version
+for the affected series. If it did not, use **Re-run failed jobs** or retry
+only that series with `gh run rerun RUN_ID --job JOB_ID`. The successful
+prepare job is reused, so these retries keep the original source version
+and do not resubmit successful suites. If Launchpad already accepted the
+source, check its build log rather than re-uploading it.
+
+If you need new PPA source versions, rerun **all jobs** to regenerate bundles
+for all three series with a new attempt suffix. Reruns still use the original
+commit and workflow. To pick up a workflow fix, use a fresh manual source
+preview from the corrected branch or a new release PR merge for automatic
+uploads. Remove `PPA_ENABLED` to pause automatic uploads.
 
 ## How it builds
 
@@ -127,7 +135,9 @@ headless tests using the Ubuntu SDK/Qt packages, with no AWS credentials.
 The source step trusts only its own mounted checkout for Git commands, because
 the container can run under a different user from the checkout owner.
 
-Only the separate upload job reads the signing secrets; it downloads source
-bundles and does not check out or execute PR code. Forks, unmerged PRs, and
-manual runs do not upload. Launchpad builds are independent of GitHub release
-assets and the weekly Windows/macOS dependency builds.
+Only the separate upload jobs read signing secrets. They share the prepared
+artifact, each sign and send only their own series, and run one at a time
+within a run without cancelling the other uploads on failure. They do not check out or
+execute PR code. Forks, unmerged PRs, and manual runs do not upload. Launchpad
+builds are independent of GitHub release assets and the weekly Windows/macOS
+dependency builds.
