@@ -46,9 +46,10 @@ runs the existing `unittest` tests; `QT_QPA_PLATFORM=offscreen python -m unittes
 discover -s tests` remains available, but pytest also supplies automatic network
 and configuration isolation.
 
-Tests are mandatory during Copr's RPM `%check`, Launchpad's DEB build, and the
-Windows and macOS builds. GitHub Actions does not build Linux binaries. On
-source-affecting PRs to `dev` or `test`, Linux PR validation tests Python 3.12 and
+Tests are mandatory during the Fedora and openSUSE RPM `%check`, Launchpad's
+DEB build, Arch's `check()`, and the Windows and macOS builds. GitHub Actions
+does not build Linux binaries. On source-affecting PRs to `dev` or `test`,
+Linux PR validation tests Python 3.12 and
 3.15 with version-specific report artifacts. JUnit reports are retained even
 on failure. PR validation uploads coverage and shows it in the run summary.
 See [CI/CD](../.github/CICD.md#automated-test-gates)
