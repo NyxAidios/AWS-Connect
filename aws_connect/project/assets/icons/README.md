@@ -25,6 +25,8 @@ Notes:
   `/usr/share/icons/hicolor/<size>/apps/aws-connect.png` with mode `0644`.
   The source already contains the `apps` directories required for theme lookup;
   staging does not add another directory layer.
+  For openSUSE RPMs, `hicolor-icon-theme` owns these directories and is required
+  both at build time and at runtime.
 
 - Native Linux packages also install the approved SVG unchanged at
   `/usr/share/icons/hicolor/scalable/apps/aws-connect.svg` with mode `0644`.
