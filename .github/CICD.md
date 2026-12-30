@@ -740,7 +740,10 @@ transitive packages shipped in the frozen builds.
 
 The [Launchpad guide](LAUNCHPAD.md) covers creating the test and stable PPAs,
 registering the dedicated signing key, and enabling automatic source uploads
-for Ubuntu 24.04, 26.04, and 26.10. The PPA workflow is independent of the
+for Ubuntu 24.04, 26.04, and 26.10. Each series has a separate upload job;
+a failed transfer does not cancel the others. Check each job and its exact
+source and binary versions in Launchpad. Rerun only failed uploads whose
+source versions were not accepted. The PPA workflow is independent of the
 Windows and macOS GitHub release.
 
 ## Branch Protection Recommendations

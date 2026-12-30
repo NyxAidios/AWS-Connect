@@ -80,8 +80,14 @@ jobs:
           retention-days: 7
 
   publish:
+    name: Publish to PPA (${{ matrix.series }})
     needs: prepare
     if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        series: [noble, resolute, stonking]
     environment: ${{ github.ref_name == 'main' && 'ppa-stable' || 'ppa-test' }}
     permissions: {}
     runs-on: ubuntu-latest
@@ -103,9 +109,10 @@ jobs:
           name: ${{ needs.prepare.outputs.artifact }}
           path: ppa-source
 
-      - name: Sign and submit source packages
+      - name: Sign and submit source package
         working-directory: ppa-source
         env:
+          PPA_SERIES: ${{ matrix.series }}
           PPA_TARGET: ${{ github.ref_name == 'main' && 'ppa:nyxaidios/aws-connect' || 'ppa:nyxaidios/aws-connect-test' }}
           PPA_SIGNING_FINGERPRINT: ${{ vars.PPA_SIGNING_FINGERPRINT }}
           PPA_SIGNING_KEY: ${{ secrets.PPA_SIGNING_KEY }}
@@ -117,16 +124,13 @@ jobs:
             exit 1
           fi
           shopt -s nullglob
-          changes=()
-          for series in noble resolute stonking; do
-            files=("$series/"*_source.changes)
-            if [[ "${#files[@]}" -ne 1 || ! -s "${files[0]}" ]] ||
-               ! grep -Fxq "Distribution: $series" "${files[0]}"; then
-              echo "::error::Expected one source upload targeting $series."
-              exit 1
-            fi
-            changes+=("${files[0]}")
-          done
+          files=("$PPA_SERIES/"*_source.changes)
+          if [[ "${#files[@]}" -ne 1 || ! -s "${files[0]}" ]] ||
+             ! grep -Fxq "Distribution: $PPA_SERIES" "${files[0]}"; then
+            echo "::error::Expected one source upload targeting $PPA_SERIES."
+            exit 1
+          fi
+          upload=${files[0]}
 
           umask 077
           GNUPGHOME=$(mktemp -d)
@@ -138,14 +142,10 @@ jobs:
           printf '%s:6:\n' "$PPA_SIGNING_FINGERPRINT" | gpg --quiet --import-ownertrust
           unset PPA_SIGNING_KEY PPA_SIGNING_PASSPHRASE
 
-          for upload in "${changes[@]}"; do
-            debsign -k"$PPA_SIGNING_FINGERPRINT" "$upload"
-            gpg --verify "$upload"
-            gpg --verify "${upload%_source.changes}.dsc"
-            dput --check-only "$PPA_TARGET" "$upload"
-          done
-          for upload in "${changes[@]}"; do
-            dput "$PPA_TARGET" "$upload"
-          done
-          printf 'Submitted all three source uploads to [%s](https://launchpad.net/~%s/+archive/ubuntu/%s). Check Launchpad for acceptance and build results.\n' \
-            "$PPA_TARGET" nyxaidios "${PPA_TARGET##*/}" >> "$GITHUB_STEP_SUMMARY"
+          debsign -k"$PPA_SIGNING_FINGERPRINT" "$upload"
+          gpg --verify "$upload"
+          gpg --verify "${upload%_source.changes}.dsc"
+          dput --check-only "$PPA_TARGET" "$upload"
+          dput "$PPA_TARGET" "$upload"
+          printf 'Submitted the `%s` source upload to [%s](https://launchpad.net/~nyxaidios/+archive/ubuntu/%s). Check Launchpad for acceptance and build results.\n' \
+            "$PPA_SERIES" "$PPA_TARGET" "${PPA_TARGET##*/}" >> "$GITHUB_STEP_SUMMARY"
