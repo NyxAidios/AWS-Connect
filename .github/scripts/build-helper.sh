@@ -15,7 +15,7 @@ Usage: $(basename "$0") [command]
 Commands:
     sync-version    Sync version from __version__.py to spec file
     build-local     Build RPM locally for current system
-    build-all       Build RPMs for supported Fedora versions using containers
+    build-all       Build RPMs for Fedora 44, 45, and Rawhide using containers
     clean           Clean build artifacts
     version         Show current version
     help            Show this help message
@@ -77,13 +77,13 @@ build_local() {
 }
 
 build_all() {
-    echo "Building RPMs for Fedora 44 and 45 using containers..."
+    echo "Building RPMs for Fedora 44, 45, and Rawhide using containers..."
     cd "$PROJECT_ROOT"
 
     # Sync version first
     sync_version
 
-    for FEDORA_VERSION in 44 45; do
+    for FEDORA_VERSION in 44 45 rawhide; do
         echo ""
         echo "================================"
         echo "Building for Fedora ${FEDORA_VERSION}..."

@@ -816,7 +816,6 @@ class BuildScriptTests(unittest.TestCase):
         build = (ROOT / ".github/workflows/build-packages.yml").read_text(encoding="utf-8")
         promotion = (ROOT / ".github/workflows/promote-packages.yml").read_text(encoding="utf-8")
         script = (ROOT / ".github/scripts/build-copr.sh").read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r"--chroot (\S+)", script), ["fedora-44-x86_64", "fedora-45-x86_64"])
         self.assertIn("buildscm \\\n", script)
         self.assertIn('--commit "$source_sha" --spec aws-connect.spec --method make_srpm', script)
         self.assertIn("COPR_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}", build)
@@ -825,9 +824,22 @@ class BuildScriptTests(unittest.TestCase):
         self.assertTrue((ROOT / ".copr/Makefile").is_file())
         self.assertIn("include .copr/Makefile", (ROOT / "MANIFEST.in").read_text(encoding="utf-8"))
 
+    def test_copr_targets_rawhide_only_in_test_project(self):
+        script = (ROOT / ".github/scripts/build-copr.sh").read_text(encoding="utf-8")
+        routing = script.split("\ncase ", 1)[1].split("\nsource_sha=", 1)[0]
+        routes = dict(re.findall(r"(?ms)^\s+(test|main)\)(.*?)\s*;;", "case " + routing))
+        self.assertEqual(routes.keys(), {"test", "main"})
+        for branch, project in (("test", "AWS-Connect-test"), ("main", "AWS-Connect")):
+            with self.subTest(branch=branch):
+                self.assertIn(f"project=nyxaidios/{project}", routes[branch])
+                self.assertEqual("fedora-rawhide-x86_64" in routes[branch], branch == "test")
+        self.assertIn("--chroot fedora-44-x86_64", script)
+        self.assertIn("--chroot fedora-45-x86_64", script)
+        self.assertEqual(script.count("fedora-rawhide-x86_64"), 1)
+
     def test_local_build_helper_matches_supported_fedora_targets(self):
         helper = (ROOT / ".github/scripts/build-helper.sh").read_text(encoding="utf-8")
-        self.assertIn("for FEDORA_VERSION in 44 45; do", helper)
+        self.assertIn("for FEDORA_VERSION in 44 45 rawhide; do", helper)
         self.assertIn("docker.io/library/fedora:${FEDORA_VERSION}", helper)
         self.assertIn("/workspace/rpmbuild/fedora${FEDORA_VERSION}", helper)
         self.assertIn("rpmbuild -ba aws-connect.spec", helper)

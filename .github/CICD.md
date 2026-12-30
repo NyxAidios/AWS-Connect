@@ -165,8 +165,9 @@ branches.
 
 ## RPM Package Naming
 
-Copr builds packages for Fedora 44 and 45 on x86_64. GitHub does not build
-or distribute RPMs.
+Copr builds packages for Fedora 44 and 45 on x86_64 in both channels, and
+Fedora Rawhide on x86_64 in the test channel only. GitHub does not build or
+distribute RPMs.
 
 Package naming convention:
 ```
@@ -254,7 +255,7 @@ aws-connect-0.2.18-1-macos.app.zip
 - PR validation installs `libegl1`, `libgl1`, `libxkbcommon0`, `libglib2.0-0t64`,
   `libdbus-1-3`, and `libfontconfig1` before importing pip-installed PyQt6.
   `QT_QPA_PLATFORM=offscreen` does not remove these shared-library requirements.
-- Fedora 44/45 RPM builds install explicit test BuildRequires and execute
+- Fedora RPM builds (including test-channel Rawhide) install explicit test BuildRequires and execute
   `%check` using `%pytest`. Tests import the installed buildroot package, not
   the checkout. JUnit output goes to `~/rpmbuild/test-results/pytest-results.xml`
   so it survives successful RPM build-directory cleanup.
@@ -336,9 +337,9 @@ the Python 3.12 minimum and Python 3.15; distro jobs exercise their native SDK
 and Qt versions rather than replacing them with the latest PyPI libraries.
 
 Linux package targets are Fedora and Ubuntu only. The local
-`build-helper.sh build-all` builds Fedora 44 and 45 using the same native
-Python/Qt/AWS dependencies and RPM test gate as CI. Artifacts are stored under
-`rpmbuild/fedora44` and `rpmbuild/fedora45`.
+`build-helper.sh build-all` builds Fedora 44, 45, and Rawhide using the same
+native Python/Qt/AWS dependencies and RPM test gate as CI. Artifacts are
+stored under `rpmbuild/fedora44`, `rpmbuild/fedora45`, and `rpmbuild/fedorarawhide`.
 
 ### Prerequisites
 
@@ -564,8 +565,9 @@ still validates and merges it before the update is available to users.
 | `dev` → `test` | [nyxaidios/AWS-Connect-test](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect-test/) | `copr-test` (`test` only) |
 | `test` → `main` | [nyxaidios/AWS-Connect](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect/) | `copr-stable` (`main` only) |
 
-Both use Fedora 44 and 45 on x86_64. The existing stable Rawhide chroot is not
-built by this integration. GitHub submits an exact Git commit via `buildscm`.
+Both use Fedora 44 and 45 on x86_64. Enable `fedora-rawhide-x86_64` in the
+test project only; stable submissions do not target Rawhide. GitHub submits
+an exact Git commit via `buildscm`.
 Copr builds the SRPM from [its source recipe](../.copr/Makefile) and runs the
 native `%check` suite with networking disabled in the binary buildroot. Copr
 does not gate GitHub release publication.
