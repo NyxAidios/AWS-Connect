@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+chroots=(--chroot fedora-44-x86_64 --chroot fedora-45-x86_64)
 case "${GITHUB_REF_NAME:-}" in
-  test) project=nyxaidios/AWS-Connect-test ;;
+  test)
+    project=nyxaidios/AWS-Connect-test
+    chroots+=(--chroot fedora-rawhide-x86_64)
+    ;;
   main) project=nyxaidios/AWS-Connect ;;
   *)
     echo "::error::Copr publication requires the test or main branch."
@@ -31,5 +35,5 @@ copr-cli --config "$config" --no-color buildscm \
   --clone-url https://github.com/NyxAidios/AWS-Connect.git \
   --commit "$source_sha" --spec aws-connect.spec --method make_srpm \
   --enable-net off --timeout 3600 \
-  --chroot fedora-44-x86_64 --chroot fedora-45-x86_64 \
+  "${chroots[@]}" \
   "$project"

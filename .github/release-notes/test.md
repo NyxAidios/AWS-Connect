@@ -5,6 +5,7 @@
 This release contains the tested package for {{PLATFORM}}. Windows and macOS
 test releases are published independently. For Linux,
 use the [Fedora test Copr](https://copr.fedorainfracloud.org/coprs/nyxaidios/AWS-Connect-test/)
+(Fedora 44, 45, and Rawhide on x86_64)
 or [Ubuntu test PPA](https://launchpad.net/~nyxaidios/+archive/ubuntu/aws-connect-test)
 when the corresponding native build is available. Weekly dependency-only
 builds refresh Windows and macOS only.
