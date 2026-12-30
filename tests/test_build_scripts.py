@@ -944,6 +944,22 @@ class BuildScriptTests(unittest.TestCase):
             },
         )
 
+    def test_ppa_publishes_each_ubuntu_series_independently(self):
+        workflow = (ROOT / ".github/workflows/publish-ppa.yml").read_text(encoding="utf-8")
+        prepare, publish = workflow.split("\n  publish:\n", 1)
+        self.assertIn("needs: prepare", publish)
+        self.assertIn("if: github.event_name == 'push'", publish)
+        self.assertIn("fail-fast: false", publish)
+        self.assertIn("max-parallel: 1", publish)
+        self.assertIn("series: [noble, resolute, stonking]", publish)
+        self.assertIn("PPA_SERIES: ${{ matrix.series }}", publish)
+        self.assertIn('files=("$PPA_SERIES/"*_source.changes)', publish)
+        self.assertIn('"Distribution: $PPA_SERIES"', publish)
+        self.assertNotIn("for series in", publish)
+        self.assertNotIn("actions/checkout", publish)
+        self.assertNotIn("PPA_SIGNING_KEY", prepare)
+        self.assertNotIn("continue-on-error", publish)
+
     def test_ppa_source_uploads_use_the_same_snapshot_and_target_each_series(self):
         ppa = load_script("build_ppa_source")
         snapshot = self.root / "snapshot"
