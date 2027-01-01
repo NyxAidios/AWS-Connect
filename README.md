@@ -21,6 +21,7 @@ sessions. Available for Linux, Windows 11, and macOS.
 - [S3 Files And Transfers](#s3-files-and-transfers)
 - [Port Forwarding](#port-forwarding)
 - [Help And Troubleshooting](#help-and-troubleshooting)
+- [Privacy](#privacy)
 - [License](#license)
 
 ## Getting Started
@@ -293,6 +294,13 @@ If login succeeds but an operation fails, check the status bar and
 check the [required tools](https://github.com/NyxAidios/AWS-Connect/wiki/Installation#prerequisites) and target-side setup.
 For application preferences or diagnostic logs, see
 [Configuration](CONFIGURATION.md#settings-and-log-files).
+
+## Privacy
+
+AWS Connect does not send telemetry or automatic crash reports to the maintainers.
+The [Privacy Policy](https://github.com/NyxAidios/AWS-Connect/wiki/Privacy-Policy)
+explains what the app stores locally and what it sends to AWS or the destinations
+you select.
 
 ## License
 
