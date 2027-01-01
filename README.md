@@ -278,10 +278,13 @@ instance roles, network access, and session permissions.
 
 ## Help And Troubleshooting
 
-Open **Help** or press **F1** for the overview, installation, configuration,
-and permissions guides, plus the AGPLv3 license. These are available offline
-in installed packages. Choose a tab and use **Find in document** to search
-the current document.
+Open **Help** or press **F1** for the Overview, Configuration, and AWS Permissions
+guides, plus the AGPLv3 license. These documents are available offline in
+installed packages. Choose a tab and use **Find in document** to search the
+current document.
+
+For installation instructions, follow the **Installation** link under
+[Getting Started](#getting-started) to open the online wiki in your browser.
 
 The **About** tab in Help shows application, operating system, Python, package,
 and command-line tool versions, plus configuration and log paths. **Python packages**
