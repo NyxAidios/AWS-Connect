@@ -117,7 +117,7 @@ For a new GitHub repository, follow the [repository setup steps](CICD.md#setting
 | **lint-workflows.yml** | Workflow changes in PRs to `dev` or `test` | Check workflow syntax and expressions with `actionlint` |
 | **build-packages.yml** | Verified `dev` → `test` merge push, or manual dispatch | Publish test packages, or download-only branch builds |
 | **promote-packages.yml** | Verified `test` → `main` merge push, or manual dispatch on `main` | Create release, attach packages |
-| **publish-winget.yml** | Manual dispatch on `main` after Windows promotion | [Submit a WinGet update PR](CICD.md#submitting-winget-updates) for the new app version |
+| **publish-winget.yml** | Manual dispatch on `main` after Windows promotion | [Preview generated WinGet manifests or submit an update PR](CICD.md#submitting-winget-updates) |
 | **Copr jobs** in the package build and promotion workflows | Verified release merge push to `test` or `main` | Build the pinned source in the matching [Copr channel](CICD.md#publishing-fedora-packages-with-copr) |
 | **sync-branches.yml** | Merge `dev` to `test` or `test` to `main` | Merge release branch changes back downstream |
 | **weekly-dependency-build.yml** | Schedule or manual dispatch | Check dependencies and build Windows/macOS when a same-version stable release exists |

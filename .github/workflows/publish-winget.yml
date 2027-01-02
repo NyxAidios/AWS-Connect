@@ -2,6 +2,11 @@ name: Publish WinGet Manifest
 
 on:
   workflow_dispatch:
+    inputs:
+      preview_only:
+        description: Prepare a downloadable manifest without submitting a PR
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,9 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.release.outputs.version }}
-      installer_url: ${{ steps.release.outputs.installer_url }}
-      installer_sha256: ${{ steps.release.outputs.installer_sha256 }}
-      release_url: ${{ steps.release.outputs.release_url }}
+      manifest_dir: ${{ steps.release.outputs.manifest_dir }}
+      artifact_id: ${{ steps.manifests.outputs.artifact-id }}
     steps:
       - name: Require this repository's main branch
         run: |
@@ -31,35 +35,60 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check release and existing WinGet submissions
+      - name: Render the stable WinGet manifests
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          PREVIEW_ONLY: ${{ inputs.preview_only }}
         run: |
           VERSION=$(python3 -c 'import runpy; print(runpy.run_path("aws_connect/__version__.py")["__version__"])')
-          python3 .github/scripts/prepare_winget.py --version "$VERSION"
+          args=(--version "$VERSION" --output "$RUNNER_TEMP/winget")
+          if [[ "$PREVIEW_ONLY" == 'true' ]]; then
+            args+=(--preview-only)
+          fi
+          python3 .github/scripts/prepare_winget.py "${args[@]}"
+
+      - name: Verify the public Windows download
+        if: steps.release.outputs.version != ''
+        shell: bash
+        env:
+          INSTALLER_URL: ${{ steps.release.outputs.installer_url }}
+          INSTALLER_SHA256: ${{ steps.release.outputs.installer_sha256 }}
+        run: |
+          installer=$(mktemp "$RUNNER_TEMP/aws-connect.XXXXXXXX.exe")
+          trap 'rm -- "$installer"' EXIT
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            --proto '=https' --proto-redir '=https' --output "$installer" "$INSTALLER_URL"
+          printf '%s  %s\n' "$INSTALLER_SHA256" "$installer" | sha256sum --check
+
+      - name: Store the generated manifests
+        if: steps.release.outputs.version != ''
+        id: manifests
+        uses: actions/upload-artifact@v7
+        with:
+          name: winget-${{ steps.release.outputs.version }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/winget
+          if-no-files-found: error
+          retention-days: 30
 
   submit:
     needs: prepare
-    if: needs.prepare.outputs.installer_url != ''
+    if: ${{ !inputs.preview_only && needs.prepare.outputs.artifact_id != '' }}
     environment: winget-stable
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - name: Verify the public Windows installer and WinGetCreate
+      - name: Download the generated manifests
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
+          path: ${{ runner.temp }}/winget
+
+      - name: Download and verify WinGetCreate
         shell: pwsh
-        env:
-          INSTALLER_URL: ${{ needs.prepare.outputs.installer_url }}
-          INSTALLER_SHA256: ${{ needs.prepare.outputs.installer_sha256 }}
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
-          $installer = Join-Path $env:RUNNER_TEMP 'aws-connect.exe'
-          Invoke-WebRequest -Uri $env:INSTALLER_URL -OutFile $installer
-          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $env:INSTALLER_SHA256) {
-            throw 'The downloaded Windows executable does not match the stable release checksum.'
-          }
-
           $tool = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
           $toolUrl = 'https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe'
           Invoke-WebRequest -Uri $toolUrl -OutFile $tool
@@ -72,8 +101,7 @@ jobs:
         env:
           WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
-          INSTALLER_URL: ${{ needs.prepare.outputs.installer_url }}
-          RELEASE_URL: ${{ needs.prepare.outputs.release_url }}
+          MANIFEST_DIR: ${{ needs.prepare.outputs.manifest_dir }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ([string]::IsNullOrWhiteSpace($env:WINGET_CREATE_GITHUB_TOKEN)) {
@@ -87,8 +115,9 @@ jobs:
           Remove-Item Env:GH_TOKEN
 
           $tool = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
-          $output = & $tool update NyxAidios.AWSConnect --version $env:PACKAGE_VERSION `
-            --urls $env:INSTALLER_URL --release-notes-url $env:RELEASE_URL --submit
+          $manifest = Join-Path (Join-Path $env:RUNNER_TEMP 'winget') $env:MANIFEST_DIR
+          $title = "New version: NyxAidios.AWSConnect version $env:PACKAGE_VERSION"
+          $output = & $tool submit --no-open --prtitle $title $manifest
           $exitCode = $LASTEXITCODE
           $output | Write-Host
           if ($exitCode -ne 0) { throw "WinGetCreate submission failed ($exitCode)." }

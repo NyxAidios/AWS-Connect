@@ -104,7 +104,8 @@ responsibilities to a dedicated module instead.
 | [aws_connect/project/hooks/hook-PyQt6.QtGui.py](../aws_connect/project/hooks/hook-PyQt6.QtGui.py) | Freeze-time Qt platform/image plugin selection before native dependency discovery. |
 | [.github/scripts/release_versions.py](scripts/release_versions.py) | Capture installed frozen-build components, validate per-platform release manifests, and render shared release tables. |
 | [.github/scripts/check_dependency_versions.py](scripts/check_dependency_versions.py) | Restore a named published-release baseline and compare available dependencies without changing recorded build versions. |
-| [.github/scripts/prepare_winget.py](scripts/prepare_winget.py) | Select the stable Windows download for WinGet and skip listed or pending versions before accessing submission credentials. |
+| [.github/scripts/prepare_winget.py](scripts/prepare_winget.py) | Render WinGet manifests for the stable Windows download; check for listed/pending versions before submission. |
+| [.github/winget/](winget/) | Reusable WinGet manifest templates with public privacy metadata; generated YAML is an Actions artifact only. |
 | [.github/scripts/build-copr.sh](scripts/build-copr.sh) | Submit the exact release commit to the matching Copr channel from a protected job. |
 | [.copr/Makefile](../.copr/Makefile) | Build the SRPM from the pinned Git snapshot inside Copr. |
 | [.github/scripts/prepare_obs_source.py](scripts/prepare_obs_source.py) | Stage one release-tag archive, the shared RPM spec, and a checksummed Arch recipe for OBS. |
@@ -835,11 +836,15 @@ See [CICD.md](CICD.md). Key rules:
   other build. Require the exact nonempty binary and matching manifest before
   promotion. Use one stable `vX.Y.Z` release with append-only downloads; never
   replace or delete an installer referenced by a package manager.
-- [WinGet updates](workflows/publish-winget.yml) are manual on `main` and use the
-  highest Windows build from its exact stable version. Verify the public
-  download digest and skip listed or pending versions; never update their
-  hashes on a same-version rebuild. Keep the upstream PR token in the
-  main-only `winget-stable` environment and out of the preflight job.
+- Keep version-independent WinGet metadata, including `PrivacyUrl`, in
+  [.github/winget/](winget/). [WinGet updates](workflows/publish-winget.yml)
+  are manual on `main`; render manifests from the highest Windows build of
+  the exact stable release, verify its public digest before uploading the
+  artifact, and never commit the generated files. Preview is credential-free
+  for upstream submission and supports updating the initial PR manually.
+  Only submit automatically when the package already exists upstream; skip
+  listed or pending versions, and never replace their hashes for a rebuild.
+  Keep the PR token in the main-only `winget-stable` environment.
 - Copr builds Fedora 44/45 x86_64 in both channels and Rawhide x86_64 only
   in test. All use the pinned release commit and `.copr/Makefile`.
   Launchpad builds Ubuntu 24.04, 26.04, and 26.10 from signed

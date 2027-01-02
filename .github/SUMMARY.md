@@ -73,7 +73,8 @@ for the complete release procedure.
 
 #### **publish-winget.yml** - WinGet updates
  - Manual dispatch on `main` after the stable Windows download is available
- - Verifies the download and [submits a WinGet update PR](CICD.md#submitting-winget-updates) only for a version not already listed or awaiting review
+ - Verifies the download and [renders a manifest artifact from local templates](CICD.md#submitting-winget-updates) without committing a version or hash
+ - Preview uses no submission credentials; submission requires an existing catalog listing and a version not already listed or awaiting review
 
 #### **Copr jobs** in the package build and promotion workflows
 - Optionally builds the pinned source in the [test or stable Copr channel](CICD.md#publishing-fedora-packages-with-copr)

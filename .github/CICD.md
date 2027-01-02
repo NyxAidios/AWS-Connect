@@ -531,12 +531,53 @@ dispatch on `main`.
 
 #### Submitting WinGet updates
 
-After the first `NyxAidios.AWSConnect` manifest is merged into
-[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), use
-[Publish WinGet Manifest](workflows/publish-winget.yml) for future versions.
-It is separate from GitHub release promotion and never runs automatically.
+Keep the reusable `NyxAidios.AWSConnect` metadata in the
+[WinGet templates](winget/), not in versioned manifests. Template-only changes
+do not bump the app version or rebuild its binaries. After `dev` → `test` →
+`main` and Windows promotion, [Publish WinGet Manifest](workflows/publish-winget.yml)
+fills in the version and release links, selects the highest Windows build of
+that exact stable release, and verifies the download against GitHub's SHA-256.
+It stores the generated `manifests/` tree as a 30-day Actions artifact. Don't
+commit that output or replace an existing submission's hash for a same-version
+rebuild.
 
-One-time setup:
+**Preview and test before submitting.** Run **Publish WinGet Manifest** on
+`main` with **preview_only** checked, or run:
+
+```bash
+gh workflow run publish-winget.yml --ref main -f preview_only=true
+```
+
+Preview skips the upstream catalog checks and never uses the submission token.
+Download the `winget-X.Y.Z-*` artifact from the workflow run. Check that the
+metadata URLs, including `PrivacyUrl`, work without signing in.
+
+On a clean Windows 11 x64 test machine, enable local manifests once with
+`winget settings --enable LocalManifestFiles` in an elevated terminal. Then run
+as a standard user from the extracted artifact, replacing `X.Y.Z` with the
+version under review:
+
+```powershell
+$manifest = 'manifests\n\NyxAidios\AWSConnect\X.Y.Z'
+winget validate --manifest $manifest
+winget install --manifest $manifest --scope user --silent --disable-interactivity
+```
+
+In a new terminal, run `aws-connect`, confirm the window opens, and close it.
+Run `winget uninstall --id NyxAidios.AWSConnect --exact` and verify the command
+is removed. Use a test machine without an existing installation or AWS credentials.
+
+**Before the first version is merged into [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)**,
+use the preview artifact to submit manually following
+[Microsoft's checklist](https://github.com/microsoft/winget-pkgs/blob/master/doc/FirstContribution.md).
+If updating the open submission to a new app version, replace the previous
+version's directory on its branch. The upstream PR diff must contain only the
+three manifest files for one version. For an `Internal-Error-PR`, see
+[Microsoft's validation guide](https://github.com/microsoft/winget-pkgs/blob/master/doc/ValidationFailureGuide.md#internal-error-labels);
+the WinGet team investigates these errors and a moderator can rerun validation.
+
+**After the first version is merged upstream**, set up automatic PR submission
+for later versions. GitHub release promotion never dispatches it on its own.
 
 1. As `NyxAidios`, create an expiring
    [classic GitHub personal access token](https://github.com/microsoft/winget-create/blob/main/doc/token.md)
@@ -547,21 +588,18 @@ One-time setup:
    **environment secret** `WINGET_CREATE_GITHUB_TOKEN`.
 
 Once the workflow is on `dev` (the default branch) and `main`, and the Windows
-package has been promoted, open **Actions > Publish WinGet Manifest > Run
-workflow** and select `main`, or run:
+package has been promoted, dispatch it on `main` with **preview_only** unchecked:
 
 ```bash
 gh workflow run publish-winget.yml --ref main
 ```
 
-The workflow uses the app version on `main`, picks the highest Windows build
-number on that exact stable release, and verifies its public download against
-GitHub's recorded SHA-256. If the Windows package is not yet attached, run it
-again after Windows promotion. If the version is already listed or has an open
-WinGet PR, the workflow reports a skip without using the submission token.
-macOS additions and same-version rebuilds do not replace an existing WinGet
-installer. A successful submission links the PR in the run summary; Microsoft
-still validates and merges it before the update is available to users.
+The submit job sends the generated set to WinGetCreate for validation and PR
+creation; it does not copy another version's upstream metadata. If the Windows
+package is not yet attached, run again after Windows promotion. If the version
+is already listed or has an open WinGet PR, the workflow reports a skip without
+using the submission token. A successful submission links the PR in the run
+summary; Microsoft still validates and merges it before it is available to users.
 
 #### Publishing Fedora packages with Copr
 

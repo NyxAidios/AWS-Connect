@@ -63,10 +63,12 @@ jobs:
               - '.github/workflows/lint-workflows.yml'
               - '.github/workflows/promote-packages.yml'
               - '.github/workflows/publish-ppa.yml'
+              - '.github/workflows/publish-winget.yml'
               - '.github/workflows/verify-release-merge.yml'
               - '.github/workflows/weekly-dependency-build.yml'
               - '.github/workflows/auto-bump-dev.yml'
               - '.github/scripts/**'
+              - '.github/winget/**'
 
   dependency-review:
     if: ${{ github.base_ref == 'dev' || github.base_ref == 'test' }}
