@@ -300,7 +300,7 @@ For application preferences or diagnostic logs, see
 
 ## Privacy
 
-AWS Connect does not send telemetry or automatic crash reports to the maintainers.
+AWS Connect does not send telemetry nor automatic crash reports.
 The [Privacy Policy](https://github.com/NyxAidios/AWS-Connect/wiki/Privacy-Policy)
 explains what the app stores locally and what it sends to AWS or the destinations
 you select.
