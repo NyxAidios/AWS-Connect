@@ -6,7 +6,7 @@ ECS services and tasks, EKS workloads, and S3 buckets from one window.
 
 Start or stop eligible EC2/RDS instances, connect to instances and containers
 in your terminal, transfer and sync S3 files, and manage SSM port-forwarding
-sessions. Available for Fedora, Ubuntu, Windows 11, and macOS.
+sessions. Available for Linux, Windows 11, and macOS.
 
 [Overview](README.md) | [Configuration](CONFIGURATION.md) | [AWS Permissions](AWS_PERMISSIONS.md) | [License](LICENSE.md)
 
@@ -21,6 +21,7 @@ sessions. Available for Fedora, Ubuntu, Windows 11, and macOS.
 - [S3 Files And Transfers](#s3-files-and-transfers)
 - [Port Forwarding](#port-forwarding)
 - [Help And Troubleshooting](#help-and-troubleshooting)
+- [Privacy](#privacy)
 - [License](#license)
 
 ## Getting Started
@@ -277,10 +278,13 @@ instance roles, network access, and session permissions.
 
 ## Help And Troubleshooting
 
-Open **Help** or press **F1** for the overview, installation, configuration,
-and permissions guides, plus the AGPLv3 license. These are available offline
-in installed packages. Choose a tab and use **Find in document** to search
-the current document.
+Open **Help** or press **F1** for the Overview, Configuration, and AWS Permissions
+guides, plus the AGPLv3 license. These documents are available offline in
+installed packages. Choose a tab and use **Find in document** to search the
+current document.
+
+For installation instructions, follow the **Installation** link under
+[Getting Started](#getting-started) to open the online wiki in your browser.
 
 The **About** tab in Help shows application, operating system, Python, package,
 and command-line tool versions, plus configuration and log paths. **Python packages**
@@ -293,6 +297,13 @@ If login succeeds but an operation fails, check the status bar and
 check the [required tools](https://github.com/NyxAidios/AWS-Connect/wiki/Installation#prerequisites) and target-side setup.
 For application preferences or diagnostic logs, see
 [Configuration](CONFIGURATION.md#settings-and-log-files).
+
+## Privacy
+
+AWS Connect does not send telemetry nor automatic crash reports.
+The [Privacy Policy](https://github.com/NyxAidios/AWS-Connect/wiki/Privacy-Policy)
+explains what the app stores locally and what it sends to AWS or the destinations
+you select.
 
 ## License
 
