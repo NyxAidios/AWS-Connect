@@ -1,5 +1,5 @@
 Name:      aws-connect
-Version:   0.4.62
+Version:   0.4.63
 Release:   1%{?dist}
 Summary:   AWS Connect
 License:   AGPL-3.0-only
@@ -98,5 +98,5 @@ PYTHONPATH="%{buildroot}%{python3_sitelib}" PYTHONDONTWRITEBYTECODE=1 \
 %{_datadir}/icons/hicolor/scalable/apps/aws-connect.svg
 
 %changelog
-* Sat Jan 02 2027 AWS Connect <41898282+github-actions[bot]@users.noreply.github.com> - 0.4.62-1
+* Sat Jan 02 2027 AWS Connect <41898282+github-actions[bot]@users.noreply.github.com> - 0.4.63-1
 - See https://github.com/NyxAidios/AWS-Connect/releases for release notes.
