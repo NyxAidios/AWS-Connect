@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select the verified stable Windows download for a new WinGet version."""
+"""Render WinGet manifests for a published stable Windows download."""
 
 import argparse
 import os
@@ -13,6 +13,9 @@ from release_versions import PACKAGE_SUFFIXES, read_json
 REPOSITORY = "NyxAidios/AWS-Connect"
 UPSTREAM = "microsoft/winget-pkgs"
 PACKAGE_ID = "NyxAidios.AWSConnect"
+TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "winget"
+MANIFEST_ROOT = Path("manifests", PACKAGE_ID[0].lower(), *PACKAGE_ID.split("."))
+PLACEHOLDER = re.compile(r"@([A-Za-z_][A-Za-z0-9_]*)@")
 
 
 def github_api(endpoint, *options):
@@ -22,13 +25,16 @@ def github_api(endpoint, *options):
     return read_json(response.stdout, endpoint)
 
 
-def notice(message):
-    print(f"::notice::{message}")
-    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
-        print(message, file=summary)
+def notice(message: str) -> None:
+    if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        print(f"::notice::{message}")
+        with Path(summary_path).open("a", encoding="utf-8") as summary:
+            print(message, file=summary)
+    else:
+        print(message)
 
 
-def stable_installer(version):
+def stable_installer(version: str) -> dict[str, str] | None:
     tag = f"v{version}"
     release = github_api(f"repos/{REPOSITORY}/releases/tags/{tag}")
     if (
@@ -68,7 +74,6 @@ def stable_installer(version):
         "version": version,
         "installer_url": url,
         "installer_sha256": digest.removeprefix("sha256:").upper(),
-        "release_url": f"https://github.com/{REPOSITORY}/releases/tag/{tag}",
     }
 
 
@@ -99,23 +104,25 @@ def open_submission(version):
     return None
 
 
-def prepare(version):
+def prepare(version: str, *, preview_only: bool) -> dict[str, str] | None:
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError(f"Expected a stable app version in X.Y.Z format, not {version!r}.")
     installer = stable_installer(version)
     if installer is None:
         notice(f"v{version} has no published Windows download yet. Re-run after Windows promotion.")
         return None
+    if preview_only:
+        return installer
     if pending := open_submission(version):
         notice(f"{PACKAGE_ID} {version} already has an open WinGet submission: {pending}")
         return None
 
     try:
-        entries = github_api(f"repos/{UPSTREAM}/contents/manifests/n/NyxAidios/AWSConnect?ref=master")
+        entries = github_api(f"repos/{UPSTREAM}/contents/{MANIFEST_ROOT.as_posix()}?ref=master")
     except subprocess.CalledProcessError as error:
         raise ValueError(
             f"Could not read the upstream {PACKAGE_ID} manifest. "
-            "The initial submission must be merged before WinGetCreate can update it."
+            "The initial submission must be merged before automatic updates. Use preview-only for manual submission."
         ) from error
     if not isinstance(entries, list) or not all(isinstance(item, dict) for item in entries):
         raise ValueError("GitHub did not return the existing WinGet package versions.")
@@ -125,20 +132,49 @@ def prepare(version):
     return installer
 
 
-def main():
+def render_manifests(installer: dict[str, str], output: Path) -> Path:
+    fields = {name.upper(): value for name, value in installer.items()}
+    manifests = {}
+    for suffix, placeholders in (
+        (".installer.yaml", {"VERSION", "INSTALLER_URL", "INSTALLER_SHA256"}),
+        (".locale.en-US.yaml", {"VERSION"}),
+        (".yaml", {"VERSION"}),
+    ):
+        name = f"{PACKAGE_ID}{suffix}"
+        template = TEMPLATE_DIR / f"{name}.in"
+        text = template.read_text(encoding="utf-8")
+        if set(PLACEHOLDER.findall(text)) != placeholders:
+            raise ValueError(f"Invalid placeholders in {template.name}; expected {', '.join(sorted(placeholders))}.")
+        manifests[name] = PLACEHOLDER.sub(lambda match: fields[match[1]], text)
+
+    manifest_dir = MANIFEST_ROOT / installer["version"]
+    destination = output / manifest_dir
+    destination.mkdir(parents=True)
+    for name, text in manifests.items():
+        (destination / name).write_text(text, encoding="utf-8", newline="\n")
+    return manifest_dir
+
+
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--output", required=True, type=Path, help="Root for the generated manifests/ tree")
+    parser.add_argument("--preview-only", action="store_true", help="Render without checking upstream for submission")
     arguments = parser.parse_args()
     try:
-        installer = prepare(arguments.version)
-    except (ValueError, subprocess.CalledProcessError) as error:
-        print(f"::error::{error}", file=sys.stderr)
+        installer = prepare(arguments.version, preview_only=arguments.preview_only)
+        if installer is None:
+            return 0
+        manifest_dir = render_manifests(installer, arguments.output)
+        if output_path := os.environ.get("GITHUB_OUTPUT"):
+            with Path(output_path).open("a", encoding="utf-8") as output:
+                for name, value in installer.items():
+                    print(f"{name}={value}", file=output)
+                print(f"manifest_dir={manifest_dir.as_posix()}", file=output)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"::error::Could not prepare WinGet manifests: {error}", file=sys.stderr)
         return 1
-    if installer is not None:
-        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-            for name, value in installer.items():
-                print(f"{name}={value}", file=output)
-        print(f"Prepared {PACKAGE_ID} {arguments.version} from {installer['installer_url']}")
+    print(f"Prepared {PACKAGE_ID} {arguments.version} in {arguments.output / manifest_dir}")
     return 0
 
 

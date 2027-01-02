@@ -41,6 +41,8 @@ class WinGetPromotionTests(unittest.TestCase):
         root = Path(temporary.name)
         self.output = root / "output"
         self.summary = root / "summary"
+        self.stage = root / "winget"
+        self.manifest_dir = Path("manifests/n/NyxAidios/AWSConnect/0.4.55")
         self.winget = load_script("prepare_winget")
         self.release = {
             "tag_name": "v0.4.55",
@@ -66,12 +68,15 @@ class WinGetPromotionTests(unittest.TestCase):
             "items": [{"title": title, "number": index} for index, title in enumerate(titles, 1)],
         }
 
-    def run_prepare(self, *responses):
+    def run_prepare(self, *responses, preview_only=False):
+        argv = ["prepare_winget.py", "--version", "0.4.55", "--output", str(self.stage)]
+        if preview_only:
+            argv.append("--preview-only")
         with (
             patch.dict(
                 self.winget.os.environ, {"GITHUB_OUTPUT": str(self.output), "GITHUB_STEP_SUMMARY": str(self.summary)}
             ),
-            patch.object(sys, "argv", ["prepare_winget.py", "--version", "0.4.55"]),
+            patch.object(sys, "argv", argv),
             patch.object(self.winget, "github_api", side_effect=responses),
             patch("sys.stderr", new_callable=StringIO) as stderr,
         ):
@@ -91,9 +96,44 @@ class WinGetPromotionTests(unittest.TestCase):
                 "version": "0.4.55",
                 "installer_url": self.asset(10)["browser_download_url"],
                 "installer_sha256": "0" * 63 + "A",
-                "release_url": "https://github.com/NyxAidios/AWS-Connect/releases/tag/v0.4.55",
+                "manifest_dir": self.manifest_dir.as_posix(),
             },
         )
+        manifests = {path.name: path.read_text(encoding="utf-8") for path in (self.stage / self.manifest_dir).iterdir()}
+        installer = "NyxAidios.AWSConnect.installer.yaml"
+        locale = "NyxAidios.AWSConnect.locale.en-US.yaml"
+        self.assertEqual(manifests.keys(), {installer, locale, "NyxAidios.AWSConnect.yaml"})
+        for manifest in manifests.values():
+            self.assertIn("\nPackageVersion: 0.4.55\n", manifest)
+            self.assertNotRegex(manifest, r"@[A-Z_]+@")
+        self.assertIn(f"\n  InstallerUrl: {outputs['installer_url']}\n", manifests[installer])
+        self.assertIn(f'\n  InstallerSha256: "{outputs["installer_sha256"]}"\n', manifests[installer])
+        self.assertIn(
+            "\nLicenseUrl: https://github.com/NyxAidios/AWS-Connect/blob/v0.4.55/LICENSE.md\n", manifests[locale]
+        )
+        self.assertIn(
+            "\nReleaseNotesUrl: https://github.com/NyxAidios/AWS-Connect/releases/tag/v0.4.55\n", manifests[locale]
+        )
+        self.assertIn("\nPrivacyUrl: https://github.com/NyxAidios/AWS-Connect/wiki/Privacy-Policy\n", manifests[locale])
+
+    def test_preview_renders_from_the_release_without_querying_upstream(self):
+        self.assertEqual(self.run_prepare(self.release, preview_only=True), (0, ""))
+        self.assertTrue((self.stage / self.manifest_dir / "NyxAidios.AWSConnect.yaml").is_file())
+
+    def test_invalid_template_does_not_stage_manifests(self):
+        templates = self.stage.with_name("templates")
+        copytree(ROOT / ".github/winget", templates)
+        path = templates / "NyxAidios.AWSConnect.installer.yaml.in"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("@INSTALLER_SHA256@", "@STALE_HASH@"), encoding="utf-8"
+        )
+        with patch.object(self.winget, "TEMPLATE_DIR", templates):
+            code, error = self.run_prepare(self.release, preview_only=True)
+        self.assertEqual(code, 1)
+        self.assertIn(path.name, error)
+        self.assertIn("placeholders", error)
+        self.assertFalse(self.stage.exists())
+        self.assertFalse(self.output.exists())
 
     def test_skips_existing_versions_without_enabling_the_submission_job(self):
         cases = (
@@ -107,12 +147,14 @@ class WinGetPromotionTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(self.run_prepare(self.release, *responses), (0, ""))
                 self.assertFalse(self.output.exists())
+                self.assertFalse(self.stage.exists())
                 self.assertIn(expected, self.summary.read_text(encoding="utf-8"))
 
     def test_skips_a_stable_release_that_does_not_have_a_windows_build(self):
         release = {**self.release, "assets": [{"name": "aws-connect-0.4.55-1-macos.app.zip"}]}
         self.assertEqual(self.run_prepare(release), (0, ""))
         self.assertFalse(self.output.exists())
+        self.assertFalse(self.stage.exists())
         self.assertIn("Re-run after Windows promotion", self.summary.read_text(encoding="utf-8"))
 
     def test_rejects_prereleases_unverified_downloads_and_incomplete_searches(self):
@@ -134,18 +176,22 @@ class WinGetPromotionTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(expected, error)
                 self.assertFalse(self.output.exists())
+                self.assertFalse(self.stage.exists())
 
     def test_workflow_only_submits_on_manual_main_dispatch_after_preflight(self):
         workflow = (ROOT / ".github/workflows/publish-winget.yml").read_text(encoding="utf-8")
         triggers = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0].strip()
-        self.assertEqual(triggers, "workflow_dispatch:")
+        self.assertEqual(re.findall(r"(?m)^\w+:", triggers), ["workflow_dispatch:"])
+        self.assertIn("preview_only:", triggers)
         prepare, submit = workflow.split("\n  submit:\n", 1)
         self.assertIn("\"$GITHUB_REF\" != 'refs/heads/main'", prepare)
-        self.assertIn("if: needs.prepare.outputs.installer_url != ''", submit)
+        self.assertIn("!inputs.preview_only && needs.prepare.outputs.artifact_id != ''", submit)
         self.assertNotIn("secrets.", prepare)
         self.assertIn("environment: winget-stable", submit)
         self.assertIn("WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}", submit)
-        self.assertLess(submit.index("Get-FileHash"), submit.index("--submit"))
+        self.assertLess(prepare.index("sha256sum --check"), prepare.index("actions/upload-artifact"))
+        self.assertIn("artifact-ids: ${{ needs.prepare.outputs.artifact_id }}", submit)
+        self.assertLess(submit.index("actions/download-artifact"), submit.index("& $tool submit"))
 
 
 class BuildScriptTests(unittest.TestCase):

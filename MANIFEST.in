@@ -21,6 +21,7 @@ include .github/scripts/prepare_winget.py
 include .github/scripts/promote_desktop.py
 include .github/scripts/publish_obs.py
 include .github/scripts/release_versions.py
+include .github/winget/*.yaml.in
 include .github/workflows/auto-bump-dev.yml
 include .github/workflows/build-packages.yml
 include .github/workflows/lint-workflows.yml
